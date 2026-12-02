@@ -188,7 +188,7 @@ def test_write_private_replaces_the_file_owner_only_even_under_an_open_umask(tmp
 
 
 def test_a_zip_archive_runs_the_cli_and_knows_it_is_one(home, tmp_path):
-    """The .pyz the release ships, built as release.yml builds it, run by `python readers-digest.pyz`."""
+    """The .pyz the release ships, built as scripts/package builds it, run by `python readers-digest.pyz`."""
     import shutil
     import subprocess
     import sys

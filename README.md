@@ -305,6 +305,12 @@ cp contrib/desktop/readers-digest-autostart.desktop ~/.config/autostart/
 If the launcher does nothing, its PATH lacks `~/.local/bin`: put the full
 path to `readers-digest` in the entry's `Exec=`.
 
+## Releasing
+
+Each merge into `main` that raises the version in `pyproject.toml` is released by CI
+(gate.yml), with the sdist, the wheel and `readers-digest.pyz` that `scripts/package`
+builds. [docs/agents/README.md](docs/agents/README.md) says when and how to raise it.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

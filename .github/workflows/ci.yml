@@ -1,5 +1,8 @@
 name: CI
 
+# The tests on each Python the project supports. The quality gate (gate.yml) runs them on
+# one, judges the change and releases; this keeps the older Pythons honest.
+
 on:
   push:
     branches: [main]
