@@ -1,4 +1,5 @@
 import re
+import time
 
 import pytest
 
@@ -25,6 +26,18 @@ def test_phone_numbers_are_found_whole(text):
 ])
 def test_dates_ids_and_versions_are_not_phone_numbers(text):
     assert found("phone", text) == []
+
+
+@pytest.mark.parametrize("text", ["Order 030 12 / 34567", "+1 555 12", "(555) 12"])
+def test_fewer_than_7_digits_are_not_a_phone_number(text):
+    assert found("phone", text) == []
+
+
+@pytest.mark.parametrize("text", [" +1" + "2" * 40 + "a", " 0301" + "2" * 40 + "a", " +1" + " 22" * 40 + "a"])
+def test_a_long_run_of_digits_is_searched_fast(text):
+    start = time.monotonic()
+    found("phone", text)
+    assert time.monotonic() - start < 0.1
 
 
 def test_email_addresses_are_found_without_their_brackets():
@@ -54,5 +67,14 @@ def test_a_later_pattern_never_reaches_into_a_placeholder():
     assert m.mask("a@x.com 7") == "⟦email 1⟧ ⟦private 1⟧"
 
 
-def test_without_masks_the_text_goes_as_it_is():
-    assert Masker([]).mask("a@x.com 030 1234567") == "a@x.com 030 1234567"
+def test_an_email_address_holding_a_phone_number_is_masked_whole():
+    m = Masker(list(PATTERNS.items()))
+    assert m.mask("j.doe.0301234567@x.com or +4930123456789@sip.example.com") == "⟦email 1⟧ or ⟦email 2⟧"
+
+
+def test_a_pattern_that_matches_empty_masks_nothing():
+    assert Masker([(PATTERN_KIND, re.compile(r"\b|x*"))]).mask("hi there") == "hi there"
+
+
+def test_without_masks_no_value_is_masked_and_only_brackets_change():
+    assert Masker([]).mask("a@x.com 030 1234567 ⟦b⟧") == "a@x.com 030 1234567 [b]"

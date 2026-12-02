@@ -154,11 +154,11 @@ and "draft".
 """
 
 
-def check(answer: str, batch: list[Entry], restore: Callable[[str], str] = lambda s: s) -> list[Tag]:
+def check(answer: str, batch: list[Entry], restore: Callable[[str], str]) -> list[Tag]:
     """The tags in a model's answer for `batch`, one per entry; raises ValueError saying what is wrong with it.
 
     `restore` is applied to each summary and draft before they are cut to
-    length: Masker.restore, when `batch` was masked.
+    length: the restore of the Masker that masked `batch`.
     """
     text = answer.strip()
     if m := _FENCE.match(text):

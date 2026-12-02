@@ -6,27 +6,48 @@ drafts, so the values stay on this machine and the reader still sees them.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from typing import Protocol
 
-# The built-in kinds `[review] mask` may name, by that name. Each errs
-# towards missing a value rather than masking something the model needs:
-# a ticket number, a date, a time or a version is never a phone number.
-PATTERNS: dict[str, re.Pattern[str]] = {
+
+class Finder(Protocol):
+    """What finds the values of one kind: a compiled re.Pattern is one."""
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]: ...
+
+
+# A phone number's shapes: international (+49 30 1234567,
+# +1 (555) 123-4567), national with a trunk 0 and an area code of 2 to 5
+# digits not starting with 0 (030 1234567, (0221) 12 34 56), and North
+# American (555-123-4567, (555) 123-4567). A date such as 02/12/2026 has a
+# 2-digit first group, so it never passes for a national number; an id
+# that starts 00 never does either. Each repeat needs a separator before
+# its digits, so a long run of digits is split in one way only and a
+# failed match costs linear time, not exponential.
+_PHONE = re.compile(
+    r"(?<![\w+])"
+    r"(?:\+[1-9]\d{0,2}[ ./-]?(?:(?:\(0\)|\(\d{1,5}\))[ ./-]?)?\d+(?:[ ./-]\d+)*"
+    r"|(?:\(0[1-9]\d{1,4}\)|0[1-9]\d{1,4})[ /-]?\d{2,}(?:[ /-]\d{2,})*"
+    r"|(?:\(\d{3}\) ?|\d{3}[-.])\d{3}[-. ]\d{4})"
+    r"(?![\w-])"
+)
+
+
+class _Phones:
+    """Finds phone numbers: the shapes _PHONE matches, with at least 7 digits."""
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]:
+        return (m for m in _PHONE.finditer(text) if sum(c.isdigit() for c in m[0]) >= 7)
+
+
+# The built-in kinds `[review] mask` may name, by that name, in the order
+# they are applied: an email address may hold a phone number, so it is
+# masked whole before the phone finder sees it. Each errs towards missing
+# a value rather than masking something the model needs: a ticket number,
+# a date, a time or a version is never a phone number.
+PATTERNS: dict[str, Finder] = {
     "email": re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+"),
-    # International (+49 30 1234567, +1 (555) 123-4567), national with a
-    # trunk 0 and an area code of 2 to 5 digits not starting with 0
-    # (030 1234567, (0221) 12 34 56), and North American (555-123-4567,
-    # (555) 123-4567), each with at least 7 digits. A date such as
-    # 02/12/2026 has a 2-digit first group, so it never passes for a
-    # national number; an id that starts 00 never does either.
-    "phone": re.compile(
-        r"(?<![\w+])"
-        r"(?=(?:[ ./()+-]{0,3}\d){7})"
-        r"(?:\+[1-9]\d{0,2}(?:[ ./-]?(?:\(0\)|\(\d{1,5}\)))?(?:[ ./-]?\d+)+"
-        r"|(?:\(0[1-9]\d{1,4}\)|0[1-9]\d{1,4})(?:[ /-]?\d{2,})+"
-        r"|(?:\(\d{3}\) ?|\d{3}[-.])\d{3}[-. ]\d{4})"
-        r"(?![\w-])"
-    ),
+    "phone": _Phones(),
 }
 
 # What a pattern of `[review] mask_patterns` names its values in a placeholder.
@@ -46,31 +67,41 @@ class Masker:
     met, across every mask() call on this Masker.
     """
 
-    def __init__(self, masks: Sequence[tuple[str, re.Pattern[str]]]):
-        """`masks`: (kind, pattern) pairs, applied in order; a value an earlier pattern masked is not masked again."""
+    def __init__(self, masks: Sequence[tuple[str, Finder]]):
+        """`masks`: (kind, finder) pairs, applied in order; a value an earlier finder masked is not masked again.
+
+        An empty match masks nothing, so a pattern such as \\b is harmless.
+        """
         self._masks = tuple(masks)
         # Placeholder -> the value it stands for, and back.
         self._values: dict[str, str] = {}
         self._placeholders: dict[tuple[str, str], str] = {}
 
     def mask(self, text: str) -> str:
-        """`text` with every value a pattern finds replaced by its placeholder.
+        """`text` with every value a finder finds replaced by its placeholder.
 
-        ⟦ and ⟧ already in `text` become [ and ], so that only placeholders
-        this Masker wrote can be restored.
+        ⟦ and ⟧ already in `text` become [ and ], also with no masks, so
+        that only placeholders this Masker wrote can be restored.
         """
         text = text.replace("⟦", "[").replace("⟧", "]")
-        for kind, pattern in self._masks:
+        for kind, finder in self._masks:
             # Each placeholder already written is kept out of the next
-            # pattern's reach: a pattern may match "email" or a digit.
+            # finder's reach: a pattern may match "email" or a digit.
             parts = _BETWEEN_PLACEHOLDERS.split(text)
-            text = "".join(p if i % 2 else pattern.sub(lambda m, kind=kind: self._placeholder(kind, m[0]), p)
-                           for i, p in enumerate(parts))
+            text = "".join(p if i % 2 else self._replace(kind, finder, p) for i, p in enumerate(parts))
         return text
 
     def restore(self, text: str) -> str:
         """`text` with each placeholder this Masker wrote replaced by its value; any other ⟦…⟧ is left as it is."""
         return _PLACEHOLDER.sub(lambda m: self._values.get(m[0], m[0]), text)
+
+    def _replace(self, kind: str, finder: Finder, text: str) -> str:
+        out, at = [], 0
+        for m in finder.finditer(text):
+            if m[0]:
+                out += [text[at:m.start()], self._placeholder(kind, m[0])]
+                at = m.end()
+        return "".join(out) + text[at:]
 
     def _placeholder(self, kind: str, value: str) -> str:
         if (kind, value) not in self._placeholders:

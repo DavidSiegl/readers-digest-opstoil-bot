@@ -120,9 +120,9 @@ class ReviewSettings:
     draft_language: str = "English"
     timeout_s: float = 300
     # What review masks before the model sees it, as mask.Masker takes it:
-    # (placeholder kind, pattern) pairs, the built-in kinds first. Empty:
-    # the text goes as it is.
-    masks: tuple[tuple[str, re.Pattern[str]], ...] = ()
+    # (placeholder kind, finder) pairs, the built-in kinds first in
+    # mask.PATTERNS' order, then mask_patterns. Empty: no value is masked.
+    masks: tuple[tuple[str, mask.Finder], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -277,18 +277,16 @@ def _digest(t: "_Table") -> DigestSettings:
 def _review(t: "_Table") -> ReviewSettings:
     d = ReviewSettings()
     command = t.strings("command", [])
+    kinds = t.choices("mask", list(mask.PATTERNS), [])
     s = ReviewSettings(
         command=tuple(command) or None,
         reader=t.string("reader", d.reader),
         about=t.string("about", d.about),
         draft_language=t.string("draft_language", d.draft_language),
         timeout_s=t.number("timeout_s", d.timeout_s),
-        masks=(*((k, mask.PATTERNS[k]) for k in t.choices("mask", list(mask.PATTERNS), [])),
+        masks=(*((k, f) for k, f in mask.PATTERNS.items() if k in kinds),
                *((mask.PATTERN_KIND, p) for p in t.regexes("mask_patterns"))),
     )
-    # A pattern that matches nothing at all would put a placeholder between every two characters.
-    if empty := next((p for _, p in s.masks if p.fullmatch("")), None):
-        raise ConfigError(f"{t.where}mask_patterns: {empty.pattern!r} matches the empty string")
     t.done()
     return s
 
@@ -374,11 +372,11 @@ class _Table:
         return list(value)
 
     def choices(self, key: str, choices: list[str], default: Any = _MISSING) -> list[str]:
-        """The key's list, each item one of `choices`, without repeats, in the order the file gives."""
+        """The key's list, each item one of `choices`."""
         value = self.strings(key, default)
         if bad := [v for v in value if v not in choices]:
             raise ConfigError(f"{self.where}{key}: each must be one of {', '.join(choices)}, not {bad[0]!r}")
-        return list(dict.fromkeys(value))
+        return value
 
     def regex(self, key: str) -> re.Pattern[str] | None:
         """The key's regular expression, compiled to match case-insensitively; None when it is absent."""

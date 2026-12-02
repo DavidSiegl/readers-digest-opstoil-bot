@@ -7,10 +7,13 @@ from conftest import at, mail, make_config
 
 from readers_digest import review
 from readers_digest.config import ReviewSettings
+from readers_digest.mask import Masker
 from readers_digest.review import BATCH_CHARS, Entry, ReviewError, ask, batches, check, collect, prompt, unfenced
 from readers_digest.store import Tag
 
 SETTINGS = ReviewSettings(command=("fake-model",), reader="Alex Example")
+# The restore of a batch nothing was masked in.
+SAME = Masker([]).restore
 
 
 def entries(n: int) -> list[Entry]:
@@ -45,7 +48,7 @@ class FakeRun:
 
 def test_check_returns_one_tag_per_entry_in_batch_order():
     batch = entries(2)
-    got = check(answer(tag("m2", "team", "alert", "Disk full"), tag("m1", draft="Hi Bob,\n\nyes.")), batch)
+    got = check(answer(tag("m2", "team", "alert", "Disk full"), tag("m1", draft="Hi Bob,\n\nyes.")), batch, SAME)
     assert got == [Tag("<k1@test>", "me", "fyi", "s", "Hi Bob,\n\nyes."), Tag("<k2@test>", "team", "alert",
                                                                               "Disk full", None)]
 
@@ -59,18 +62,18 @@ def test_check_returns_one_tag_per_entry_in_batch_order():
 ])
 def test_check_refuses_anything_but_exactly_one_valid_tag_per_entry(tags, error):
     with pytest.raises(ValueError, match=error):
-        check(answer(*tags), entries(2))
+        check(answer(*tags), entries(2), SAME)
 
 
 @pytest.mark.parametrize("text", ["Sure! Here are the tags.", '{"tags": [], "extra": 1}', "[]"])
 def test_check_refuses_what_is_not_the_json_object_asked_for(text):
     with pytest.raises(ValueError):
-        check(text, entries(1))
+        check(text, entries(1), SAME)
 
 
 def test_check_accepts_an_answer_in_a_json_fence():
-    assert len(check(f"```json\n{answer(tag('m1'))}\n```\n", entries(1))) == 1
-    assert len(check(f"```\n{answer(tag('m1'))}\n```", entries(1))) == 1
+    assert len(check(f"```json\n{answer(tag('m1'))}\n```\n", entries(1), SAME)) == 1
+    assert len(check(f"```\n{answer(tag('m1'))}\n```", entries(1), SAME)) == 1
 
 
 def test_unfenced_keeps_text_from_closing_its_block():
