@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Build what a release ships into dist/release/, replacing what was there: the sdist, the
+# wheel, and readers-digest.pyz, one file that runs on any Python 3.12 or later. Takes no
+# arguments and needs uv. Exit status 0 when all three are built, non-zero otherwise.
+#
+# scripts/release runs it on a pull request that touches a released path, and gate.yml's
+# release job on main before publishing (scripts/release's header). It must not need, or
+# be given, a token: it runs the build backend and its dependencies.
+#
+# The version is pyproject.toml's, set with `uv version` (docs/agents/README.md); a
+# release is published for each merge into main that raises it.
+set -euo pipefail
+
+top=$(git rev-parse --show-toplevel)
+cd "$top"
+out=dist/release
+rm -rf "$out"
+uv build --quiet --out-dir "$out"
+# uv build leaves a .gitignore there, which publish would attach as an asset.
+rm -f "$out/.gitignore"
+
+# The wheel's contents, its metadata included so that --version knows the version,
+# zipped with the package's __main__.py at the root. Not zipapp's -m, whose __main__.py
+# drops the exit status cli.main returns.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+wheels=("$out"/*.whl)
+uv run --quiet python -m zipfile -e "${wheels[0]}" "$stage"
+cp "$stage/readers_digest/__main__.py" "$stage/"
+uv run --quiet python -m zipapp "$stage" -c -p "/usr/bin/env python3" -o "$out/readers-digest.pyz"

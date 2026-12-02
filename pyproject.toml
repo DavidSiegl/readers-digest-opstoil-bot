@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "readers-digest-opstoil-bot"
-version = "0.2.0"
+version = "0.2.1"
 description = "A daily digest of your open tickets, new mail and Teams chats, triaged by a language model of your choice, read without changing a thing"
 readme = "README.md"
 license = "MIT"
@@ -32,7 +32,12 @@ readers-digest = "readers_digest.cli:main"
 
 [dependency-groups]
 dev = [
+    "mutmut>=3.10.0",
+    "mypy>=2.4.1",
+    "pymarkdownlnt>=0.9.42",
     "pytest>=8",
+    "pytest-cov>=7.1.0",
+    "pytest-randomly>=5.1.0",
     "ruff>=0.6",
 ]
 
@@ -49,3 +54,19 @@ select = ["E", "F", "W", "I", "B", "UP"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra"
+
+# The rules scripts/gate judges a change by. Only findings on lines a change adds count.
+# From agent-estate's init/pyproject-tools.toml, less its ruff rules: the project's own
+# [tool.ruff.lint] above stays.
+[tool.mypy]
+files = ["src/readers_digest"]
+
+[tool.mutmut]
+# What the gate's surviving-mutants check mutates (only the functions a change edits)
+# and which tests it runs against them.
+source_paths = ["src/readers_digest/"]
+pytest_add_cli_args_test_selection = ["tests/"]
+
+[tool.pymarkdown]
+# Prose is not wrapped to a fixed width.
+plugins.md013.enabled = false

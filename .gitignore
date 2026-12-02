@@ -6,3 +6,16 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+
+# Claude Code's personal instructions for this repo
+CLAUDE.local.md
+
+# The tracker's specs, tickets and review records
+.scratch/
+
+# What scripts/gate writes
+.coverage
+coverage.xml
+test-results.xml
+quality.md
+quality.json
