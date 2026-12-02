@@ -7,6 +7,7 @@ drafts, so the values stay on this machine and the reader still sees them.
 
 import re
 from collections.abc import Iterator, Sequence
+from itertools import accumulate
 from typing import Protocol
 
 
@@ -19,57 +20,81 @@ class Finder(Protocol):
     def finditer(self, text: str, /) -> Iterator[re.Match[str]]: ...
 
 
-# A phone number's digits after its prefix: short groups (1 to 4 digits;
-# 2 to 4 in a national number), each after a separator, then at most one
-# long group of 5 digits or more, which is the subscriber number and ends
-# it but for a direct-dial extension (-0, -99). So a date, a count or
-# "24/7" after a number is not taken as part of it, unless the number was
-# written all in short groups. A separator is one of " .-" (" -" in a
-# national number), or a slash with or without a space on each side.
-def _tail(short: str, sep: str) -> str:
-    long = r"\d{5,}(?:-\d{1,5})?"
-    return rf"(?:\d{{{short}}}(?:{sep}\d{{{short}}})*(?:{sep}{long})?|{long})"
-
-
-_SEP, _NATIONAL_SEP = r"(?:[ .-]| ?/ ?)", r"(?:[ -]| ?/ ?)"
-
-# A phone number's shapes: international (+49 30 1234567,
-# +49 (0)30 / 1234567, +1 (555) 123-4567), national with a trunk 0 and an
-# area code of 2 to 5 digits not starting with 0 (030 1234567,
-# 0171 / 1234567, (0221) 12 34 56), and North American (555-123-4567,
-# (555) 123-4567). A date such as 02/12/2026 has a 2-digit first group,
-# so it never passes for a national number; an id that starts 00 never
-# does either. Every repeat needs a separator before its digits, so a
-# long run of digits is split in a bounded number of ways and a failed
-# match costs linear time, not exponential.
-_PHONE = re.compile(
-    r"(?<![\w+])"
-    rf"(?:\+[1-9]\d{{0,2}}{_SEP}?(?:(?:\(0\)|\(\d{{1,5}}\)){_SEP}?)?{_tail('1,4', _SEP)}"
-    rf"|(?:\(0[1-9]\d{{1,4}}\)|0[1-9]\d{{1,4}}){_NATIONAL_SEP}?{_tail('2,4', _NATIONAL_SEP)}"
-    r"|(?:\(\d{3}\) ?|\d{3}[-.])\d{3}[-. ]\d{4})"
-    r"(?![\w-])"
-)
+# A run of digit groups that may hold phone numbers: digits joined by
+# single separators (one of " .-", or a slash or parenthesis with or
+# without a space on each side), with a leading + or ( kept. Each group is
+# taken whole (\d++) and every repeat needs a separator, so a run costs
+# linear time to find, and a group touching a letter ends it.
+_RUN = re.compile(r"(?<![\w+])[+(]?\d++(?:(?:[ .-]| ?/ ?| ?\( ?| ?\) ?)\d++)*(?!\w)")
+_GROUP = re.compile(r"\d+")
+# A Match for a span of text, since a Finder gives matches: _SPAN.fullmatch(text, start, end).
+_SPAN = re.compile(r"(?s:.+)")
+# The fewest digits a number needs to be masked, and the most it may have (E.164's limit).
+_MIN_DIGITS, _MAX_DIGITS = 7, 15
 
 
 class _Phones:
-    """Finds phone numbers: the shapes _PHONE matches, with 7 to 15 digits (E.164's most)."""
+    """Finds phone numbers, erring towards masking: no part of a number in a run reaches the model.
+
+    A number starts with a + (international: +49 30 1234567,
+    +49 (0)30 / 1234567, +1 (555) 123-4567), with a group of 3 digits or
+    more of a trunk 0 and an area code not starting with 0 (030 1234567,
+    0171 / 1234567, (0221) 12 34 56), or as a North American 3-3-4
+    (555-123-4567). It takes as many of the groups that follow as keep it
+    to 15 digits, and has at least 7. It ends early only where a second
+    number of 7 digits or more starts. So a date or a count right after a
+    number may be masked with it; a date (02/12/2026), a time, a version
+    or an id starting 00 never starts one.
+    """
 
     def finditer(self, text: str, /) -> Iterator[re.Match[str]]:
-        at = 0
-        while m := _PHONE.search(text, at):
-            if 7 <= sum(c.isdigit() for c in m[0]) <= 15:
-                yield m
-                at = m.end()
-            else:
-                # A number may start inside a match that is not one.
-                at = m.start() + 1
+        for run in _RUN.finditer(text):
+            yield from (_SPAN.fullmatch(text, s, e) for s, e in _numbers(text, run))
+
+
+def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
+    """The (start, end) in `text` of each phone number in `run`, a match of _RUN, as _Phones describes them."""
+    groups = [g.span() for g in _GROUP.finditer(text, run.start(), run.end())]
+    sizes = [e - s for s, e in groups]
+    # The digits from each group to the run's end.
+    rest = list(accumulate(reversed(sizes)))[::-1]
+
+    def starts(k: int) -> bool:
+        g = text[groups[k][0]:groups[k][1]]
+        if k == 0 and text[run.start()] == "+":
+            return True
+        if len(g) >= 3 and g[0] == "0" and g[1] != "0":
+            return True
+        return sizes[k:k + 3] == [3, 3, 4] and g[0] in "23456789"
+
+    i = 0
+    while i < len(groups):
+        # The last group of the number starting at group i, if one does.
+        last, n = None, 0
+        if starts(i):
+            for k in range(i, len(groups)):
+                if k > i and n >= _MIN_DIGITS and starts(k) and rest[k] >= _MIN_DIGITS:
+                    break
+                if n + sizes[k] > _MAX_DIGITS:
+                    break
+                n += sizes[k]
+                if n >= _MIN_DIGITS:
+                    last = k
+        if last is None:
+            i += 1
+            continue
+        s, e = groups[i][0], groups[last][1]
+        if s > run.start() and text[s - 1] in "+(":
+            s -= 1
+        if e < run.end() and text[e] == ")":
+            e += 1
+        yield s, e
+        i = last + 1
 
 
 # The built-in kinds `[review] mask` may name, by that name, in the order
 # they are applied: an email address may hold a phone number, so it is
-# masked whole before the phone finder sees it. Each errs towards missing
-# a value rather than masking something the model needs: a ticket number,
-# a date, a time or a version is never a phone number.
+# masked whole before the phone finder sees it.
 PATTERNS: dict[str, Finder] = {
     "email": re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+"),
     "phone": _Phones(),

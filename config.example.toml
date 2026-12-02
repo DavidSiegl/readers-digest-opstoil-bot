@@ -106,7 +106,7 @@ about = "Alex runs the database team's on-call and owns the backup service."
 # Replace values with placeholders such as ⟦email 1⟧ before the command sees
 # them; summaries and drafts get the values back. Built in: "email" and
 # "phone" (international, national with a trunk 0, and North American
-# numbers; dates and ids are left alone, so some numbers are missed too).
+# numbers; in doubt it masks, so digits next to a number may go with it).
 # mask = ["email", "phone"]
 # Anything else to mask, as regular expressions matched case-insensitively.
 # mask_patterns = ['\bACME-\d{6}\b']

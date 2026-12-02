@@ -225,11 +225,12 @@ To keep some of it back, `[review] mask` replaces email addresses and phone
 numbers with placeholders such as `⟦email 1⟧` before the command sees the
 text, and `mask_patterns` does the same for your own regular expressions
 (customer numbers, hostnames). The model writes the placeholders where it
-needs the values, and `review.md` and the window show the real ones. The
-phone pattern leaves dates and ids alone, so it misses some numbers, and a
-number written all in short groups (`+1 555 123 4567`) may take a count or
-date right after it along; names and everything else in the text still go
-as they are.
+needs the values, and `review.md` and the window show the real ones. When
+in doubt the phone finder masks: a date or count right after a number may
+be masked with it, and grouped digits that start with 0 (an order number)
+may pass for one. It finds numbers that start with `+`, with a trunk 0
+and an area code (`030 1234567`), or as North American `555-123-4567`;
+others go as they are, as do names and everything else in the text.
 
 The prompt fences the mail as data and asks for JSON in a fixed shape that
 tags every entry exactly once; an answer that does not is asked for again
