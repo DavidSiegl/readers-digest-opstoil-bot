@@ -221,6 +221,14 @@ on stdin and prints its answer on stdout, so any model will do: a local one
 **Whatever that command talks to sees the text of your mail and chats.**
 Pick one you are allowed to send them to.
 
+To keep some of it back, `[review] mask` replaces email addresses and phone
+numbers with placeholders such as `⟦email 1⟧` before the command sees the
+text, and `mask_patterns` does the same for your own regular expressions
+(customer numbers, hostnames). The model writes the placeholders where it
+needs the values, and `review.md` and the window show the real ones. The
+phone pattern leaves dates and ids alone, so it misses some numbers; names
+and everything else in the text still go as they are.
+
 The prompt fences the mail as data and asks for JSON in a fixed shape that
 tags every entry exactly once; an answer that does not is asked for again
 once, then refused. Each entry gets who has to act (`me`, `team`,

@@ -123,6 +123,24 @@ def test_ask_reports_a_failing_command():
         ask(entries(1), SETTINGS, run)
 
 
+def test_ask_masks_what_the_model_sees_and_restores_its_summary_and_draft():
+    s = make_config('[review]\ncommand = ["fake-model"]\nmask = ["email", "phone"]\n'
+                    "mask_patterns = ['ACME-\\d+']\n").review
+    batch = [Entry("k1", "m1", "l", "From: sam@x.com\nCall 030 1234567 about ACME-42.")]
+    run = FakeRun(answer(tag("m1", summary="⟦email 1⟧ asks about ⟦private 1⟧",
+                             draft="Hi, I will call ⟦phone 1⟧ about ⟦private 1⟧. ⟦email 2⟧")))
+    got = ask(batch, s, run)
+    sent = run.prompts[0]
+    assert "sam@x.com" not in sent and "1234567" not in sent and "ACME-42" not in sent
+    assert "From: ⟦email 1⟧\nCall ⟦phone 1⟧ about ⟦private 1⟧." in sent and "masked" in sent
+    assert (got[0].summary, got[0].draft) == ("sam@x.com asks about ACME-42",
+                                              "Hi, I will call 030 1234567 about ACME-42. ⟦email 2⟧")
+
+
+def test_unmasked_prompt_says_nothing_of_placeholders():
+    assert "⟦" not in prompt(entries(1), SETTINGS)
+
+
 def test_ask_needs_a_command():
     with pytest.raises(ReviewError, match="off"):
         ask(entries(1), ReviewSettings(), FakeRun())
