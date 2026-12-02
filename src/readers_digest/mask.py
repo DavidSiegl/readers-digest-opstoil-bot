@@ -57,60 +57,92 @@ class _Phones:
 
     def finditer(self, text: str, /) -> Iterator[re.Match[str]]:
         for run in _RUN.finditer(text):
-            yield from (_SPAN.fullmatch(text, s, e) for s, e in _numbers(text, run))
+            for s, e in _numbers(text, run):
+                # s < e always, so _SPAN matches; the check is for the type.
+                if (m := _SPAN.fullmatch(text, s, e)) is not None:
+                    yield m
 
 
 def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
     """The (start, end) in `text` of each phone number in `run`, a match of _RUN, as _Phones describes them."""
     groups = [g.span() for g in _GROUP.finditer(text, run.start(), run.end())]
-    sizes = [e - s for s, e in groups]
-    count = len(groups)
     plus_led = text[run.start()] == "+"
+    opens = _opens([text[s:e] for s, e in groups], plus_led)
+    last_of = _last_groups([e - s for s, e in groups], opens, plus_led)
+    for i, last in _taken(last_of):
+        yield _trimmed(text, groups[i][0], groups[last][1])
 
-    def starts(k: int) -> bool:
-        digits = text[groups[k][0]:groups[k][1]]
+
+def _opens(groups: list[str], plus_led: bool) -> list[bool]:
+    """For each digit group of a run, in order, whether a number can start at it; `plus_led`: the run starts with +."""
+    sizes = [len(g) for g in groups]
+
+    def opens(k: int) -> bool:
+        g = groups[k]
         if k == 0 and plus_led:
             return True
-        if len(digits) >= 3 and digits[0] == "0" and digits[1] != "0":
+        if len(g) >= 3 and g[0] == "0" and g[1] != "0":
             return True
-        return sizes[k:k + 3] == [3, 3, 4] and digits[0] in "23456789"
+        return sizes[k:k + 3] == [3, 3, 4] and g[0] in "23456789"
 
-    opens = [starts(k) for k in range(count)]
+    return [opens(k) for k in range(len(groups))]
+
+
+def _last_groups(sizes: list[int], opens: list[bool], plus_led: bool) -> list[int | None]:
+    """For each group of a run, the last group of the span masked from it on, or None where no span starts there.
+
+    `sizes` are the groups' digit counts, `opens` what _opens gave for them.
+    A span is a number, or a short start cut before a later one. Filled
+    from the right, as where a number ends depends on whether one starts
+    after it.
+    """
+    count = len(sizes)
     # The digits from each group to the next group that could start a
     # number (or the run's end).
     upto_next = [0] * count
     for k in reversed(range(count)):
-        has_next = k + 1 < count
-        upto_next[k] = sizes[k] + (upto_next[k + 1] if has_next and not opens[k + 1] else 0)
+        upto_next[k] = sizes[k] + (upto_next[k + 1] if k + 1 < count and not opens[k + 1] else 0)
 
-    # The last group of the span masked from group i on: a number, or a
-    # short start cut before one; None where neither starts at i. Filled from the right, as where a number ends
-    # depends on whether one starts after it. Each scan stops within 16
-    # groups, so this stays linear.
     last_of: list[int | None] = [None] * count
     for i in reversed(range(count)):
-        if not opens[i]:
-            continue
-        n = 0
-        for k in range(i, count):
-            # A + makes i a number's start for sure, so a later start does
-            # not cut it short; any other short start is cut, and masked.
-            if (k > i and last_of[k] is not None and n + upto_next[k] > _MAX_DIGITS
-                    and (n >= _MIN_DIGITS or not (i == 0 and plus_led))):
-                last_of[i] = k - 1
-                break
-            if n + sizes[k] > _MAX_DIGITS:
-                break
-            n += sizes[k]
-            if n >= _MIN_DIGITS:
-                last_of[i] = k
+        if opens[i]:
+            last_of[i] = _last_group(i, sizes, upto_next, last_of, plus_start=i == 0 and plus_led)
+    return last_of
 
-    # Spans are taken from the left, each from the group after the last.
-    # A span can swallow the start of a number that ends past it; `reach`,
-    # the last group of any span begun at a group taken so far, makes the
-    # rest of such a number a span of its own, up to the next start.
+
+def _last_group(i: int, sizes: list[int], upto_next: list[int], last_of: list[int | None],
+                plus_start: bool) -> int | None:
+    """The last group of the span starting at group `i`, or None if the groups from `i` hold too few digits.
+
+    `last_of` must be filled for the groups after `i`; `plus_start`: `i`
+    opens with a +. The scan stops within 16 groups, so filling `last_of`
+    stays linear.
+    """
+    last, n = None, 0
+    for k in range(i, len(sizes)):
+        # A + makes i a number's start for sure, so a later start does
+        # not cut it short; any other short start is cut, and masked.
+        cut = k > i and last_of[k] is not None and n + upto_next[k] > _MAX_DIGITS
+        if cut and (n >= _MIN_DIGITS or not plus_start):
+            return k - 1
+        if n + sizes[k] > _MAX_DIGITS:
+            break
+        n += sizes[k]
+        if n >= _MIN_DIGITS:
+            last = k
+    return last
+
+
+def _taken(last_of: list[int | None]) -> Iterator[tuple[int, int]]:
+    """The (first, last) groups of each span masked, left to right, given _last_groups' `last_of`.
+
+    Each span starts at the group after the one before. A span can swallow
+    the start of a number that ends past it; `reach`, the last group of
+    any span begun at a group taken so far, makes the rest of such a
+    number a span of its own, up to the next start.
+    """
     i, reach = 0, -1
-    while i < count:
+    while i < len(last_of):
         last = last_of[i]
         if last is None:
             if i > reach:
@@ -120,18 +152,22 @@ def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
             while last < reach and last_of[last + 1] is None:
                 last += 1
         reach = max([reach, *(e for e in last_of[i:last + 1] if e is not None)])
-        s, e = groups[i][0], groups[last][1]
-        if s > 0 and text[s - 1] in "+(":
-            s -= 1
-        if e < len(text) and text[e] == ")":
-            e += 1
-        # A parenthesis the number does not close or open stays outside it.
-        if text[s] == "(" and ")" not in text[s:e]:
-            s += 1
-        if text[e - 1] == ")" and text.count(")", s, e) > text.count("(", s, e):
-            e -= 1
-        yield s, e
+        yield i, last
         i = last + 1
+
+
+def _trimmed(text: str, s: int, e: int) -> tuple[int, int]:
+    """The span text[s:e] of a number's digit groups, widened to a + or parentheses around it that belong to it."""
+    if s > 0 and text[s - 1] in "+(":
+        s -= 1
+    if e < len(text) and text[e] == ")":
+        e += 1
+    # A parenthesis the number does not close or open stays outside it.
+    if text[s] == "(" and ")" not in text[s:e]:
+        s += 1
+    if text[e - 1] == ")" and text.count(")", s, e) > text.count("(", s, e):
+        e -= 1
+    return s, e
 
 
 # The built-in kinds `[review] mask` may name, by that name, in the order

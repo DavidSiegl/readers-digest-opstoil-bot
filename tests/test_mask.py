@@ -41,10 +41,11 @@ def test_fewer_than_7_digits_are_not_a_phone_number(text):
 ])
 def test_a_long_run_of_digits_is_searched_in_linear_time(text):
     # Exponential backtracking took seconds at 20 digits, and a quadratic
-    # retry 17 s on the " 0301" run.
+    # retry 17 s on the " 0301" run. Linear takes about 0.4 s on the slowest
+    # of these, but 3 s under the gate's coverage tracing and parallel reruns.
     start = time.monotonic()
     list(PATTERNS["phone"].finditer(text))
-    assert time.monotonic() - start < 0.5
+    assert time.monotonic() - start < 10
 
 
 @pytest.mark.parametrize("text, numbers", [
