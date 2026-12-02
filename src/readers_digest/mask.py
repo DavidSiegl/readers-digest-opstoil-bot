@@ -41,17 +41,17 @@ class _Phones:
     more of a trunk 0 and an area code not starting with 0 (030 1234567,
     0171 / 1234567, (0221) 12 34 56), or as a North American 3-3-4
     (555-123-4567). It takes as many of the groups that follow as keep it
-    to 15 digits, and has at least 7. A group that could start a number
-    ends the one before only when the groups up to the next such group
-    would take that one past 15 digits: 020 7946 0958 stays one number,
-    and 030 123 45 67 / 030 123 45 68 is two, but 020 7946 0958 2026 11 30
-    is split before 0958 as if it were two. A number begun with a + is
-    split so only once it has 7 digits; a shorter start that only looks
-    like one is dropped (0228 12 0171 2345678 masks 0171 2345678). Letters
-    touching a run do not shorten it. So a date or a count right
-    after a number may be masked with it, and a time such as 0900-1730
-    may pass for a number; a date such as 02/12/2026, a version or an id
-    starting 00 never starts one.
+    to 15 digits, and has at least 7. A later group where a number does
+    start ends the one before only when the groups up to the next such
+    group would take that one past 15 digits: 020 7946 0958 stays one
+    number, and 030 123 45 67 / 030 123 45 68 is two, but
+    020 7946 0958 2026 11 30 is split before 0958 as if it were two. A
+    start with fewer than 7 digits is cut there too and masked on its own,
+    as it may be an area code (0228 12 0171 2345678 masks 0228 12 and
+    0171 2345678 apart), unless it began with a +. So a date or a count
+    right after a number may be masked with it, and a time such as
+    0900-1730 may pass for a number; a date such as 02/12/2026, a version
+    or an id starting 00 never starts one.
     """
 
     def finditer(self, text: str, /) -> Iterator[re.Match[str]]:
@@ -63,41 +63,50 @@ def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
     """The (start, end) in `text` of each phone number in `run`, a match of _RUN, as _Phones describes them."""
     groups = [g.span() for g in _GROUP.finditer(text, run.start(), run.end())]
     sizes = [e - s for s, e in groups]
+    count = len(groups)
+    plus_led = text[run.start()] == "+"
 
     def starts(k: int) -> bool:
         digits = text[groups[k][0]:groups[k][1]]
-        if k == 0 and text[run.start()] == "+":
+        if k == 0 and plus_led:
             return True
         if len(digits) >= 3 and digits[0] == "0" and digits[1] != "0":
             return True
         return sizes[k:k + 3] == [3, 3, 4] and digits[0] in "23456789"
 
-    opens = [starts(k) for k in range(len(groups))]
-    # The digits from each group to the run's end, and to the next group
-    # that could start a number (or the run's end).
-    rest, upto_next = [0] * len(groups), [0] * len(groups)
-    for k in reversed(range(len(groups))):
-        has_next = k + 1 < len(groups)
-        rest[k] = sizes[k] + (rest[k + 1] if has_next else 0)
+    opens = [starts(k) for k in range(count)]
+    # The digits from each group to the next group that could start a
+    # number (or the run's end).
+    upto_next = [0] * count
+    for k in reversed(range(count)):
+        has_next = k + 1 < count
         upto_next[k] = sizes[k] + (upto_next[k + 1] if has_next and not opens[k + 1] else 0)
 
+    # The last group of the span masked from group i on; None where no
+    # number starts at i. Filled from the right, as where a number ends
+    # depends on whether one starts after it. Each scan stops within 16
+    # groups, so this stays linear.
+    last_of: list[int | None] = [None] * count
+    for i in reversed(range(count)):
+        if not opens[i]:
+            continue
+        n = 0
+        for k in range(i, count):
+            # A + makes i a number's start for sure, so a later start does
+            # not cut it short; any other short start is cut, and masked.
+            if (k > i and last_of[k] is not None and n + upto_next[k] > _MAX_DIGITS
+                    and (n >= _MIN_DIGITS or not (i == 0 and plus_led))):
+                last_of[i] = k - 1
+                break
+            if n + sizes[k] > _MAX_DIGITS:
+                break
+            n += sizes[k]
+            if n >= _MIN_DIGITS:
+                last_of[i] = k
+
     i = 0
-    while i < len(groups):
-        # The last group of the number starting at group i, if one does.
-        last, n = None, 0
-        # A + makes this a number's start for sure, so a group after it does
-        # not cut it short; a short group that only looks like a start does.
-        certain = i == 0 and text[run.start()] == "+"
-        if opens[i]:
-            for k in range(i, len(groups)):
-                if (k > i and opens[k] and rest[k] >= _MIN_DIGITS and n + upto_next[k] > _MAX_DIGITS
-                        and (n >= _MIN_DIGITS or not certain)):
-                    break
-                if n + sizes[k] > _MAX_DIGITS:
-                    break
-                n += sizes[k]
-                if n >= _MIN_DIGITS:
-                    last = k
+    while i < count:
+        last = last_of[i]
         if last is None:
             i += 1
             continue
