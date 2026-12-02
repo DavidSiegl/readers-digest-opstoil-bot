@@ -41,7 +41,8 @@ class _Phones:
     more of a trunk 0 and an area code not starting with 0 (030 1234567,
     0171 / 1234567, (0221) 12 34 56), or as a North American 3-3-4
     (555-123-4567). It takes as many of the groups that follow as keep it
-    to 15 digits, and has at least 7. A later group where a number does
+    to 15 digits, and has at least 7. Where another span took a number's
+    start, the rest of that number is masked as well. A later group where a number does
     start ends the one before only when the groups up to the next such
     group would take that one past 15 digits: 020 7946 0958 stays one
     number, and 030 123 45 67 / 030 123 45 68 is two, but
@@ -82,8 +83,8 @@ def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
         has_next = k + 1 < count
         upto_next[k] = sizes[k] + (upto_next[k + 1] if has_next and not opens[k + 1] else 0)
 
-    # The last group of the span masked from group i on; None where no
-    # number starts at i. Filled from the right, as where a number ends
+    # The last group of the span masked from group i on: a number, or a
+    # short start cut before one; None where neither starts at i. Filled from the right, as where a number ends
     # depends on whether one starts after it. Each scan stops within 16
     # groups, so this stays linear.
     last_of: list[int | None] = [None] * count
@@ -104,12 +105,21 @@ def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
             if n >= _MIN_DIGITS:
                 last_of[i] = k
 
-    i = 0
+    # Spans are taken from the left, each from the group after the last.
+    # A span can swallow the start of a number that ends past it; `reach`,
+    # the last group of any span begun at a group taken so far, makes the
+    # rest of such a number a span of its own, up to the next start.
+    i, reach = 0, -1
     while i < count:
         last = last_of[i]
         if last is None:
-            i += 1
-            continue
+            if i > reach:
+                i += 1
+                continue
+            last = i
+            while last < reach and last_of[last + 1] is None:
+                last += 1
+        reach = max([reach, *(e for e in last_of[i:last + 1] if e is not None)])
         s, e = groups[i][0], groups[last][1]
         if s > 0 and text[s - 1] in "+(":
             s -= 1

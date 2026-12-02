@@ -74,6 +74,20 @@ def test_no_part_of_a_number_is_left_out_even_if_digits_beside_it_go_too(text, n
     assert found("phone", text) == numbers
 
 
+@pytest.mark.parametrize("text", [
+    "555 030 0171 2345678 0171 0171",
+    "030 030 0345 1234567 0171 0800",
+    "030 030 0800 2345678 0171 0800 12",
+    "555 030 0800 123 1234 0800 030 555",
+    "0221 123 0171 1234 030",
+    "Tel 030 12 0171 2345678 0171 0171",
+    "+49 30 0171 12345678",
+])
+def test_no_digit_of_a_number_whose_start_another_swallowed_is_left_out(text):
+    masked = Masker([("phone", PATTERNS["phone"])]).mask(text)
+    assert not re.search(r"\d", re.sub(r"⟦phone \d+⟧", "", masked)), masked
+
+
 def test_email_addresses_are_found_without_their_brackets():
     assert found("email", "Sam <sam.ex+ops@mail.example.co.uk> and @team") == ["sam.ex+ops@mail.example.co.uk"]
 
