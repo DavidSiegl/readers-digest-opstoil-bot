@@ -226,8 +226,10 @@ numbers with placeholders such as `⟦email 1⟧` before the command sees the
 text, and `mask_patterns` does the same for your own regular expressions
 (customer numbers, hostnames). The model writes the placeholders where it
 needs the values, and `review.md` and the window show the real ones. The
-phone pattern leaves dates and ids alone, so it misses some numbers; names
-and everything else in the text still go as they are.
+phone pattern leaves dates and ids alone, so it misses some numbers, and a
+number written all in short groups (`+1 555 123 4567`) may take a count or
+date right after it along; names and everything else in the text still go
+as they are.
 
 The prompt fences the mail as data and asks for JSON in a fixed shape that
 tags every entry exactly once; an answer that does not is asked for again

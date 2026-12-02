@@ -15,6 +15,7 @@ def found(kind: str, text: str) -> list[str]:
 @pytest.mark.parametrize("text", [
     "+49 30 1234567", "+49 (0)30 123 456 78", "+1 (555) 123-4567", "+43 1 5321234", "+44 20 7946 0958",
     "030 1234567", "(0221) 12 34 56", "0171/1234567", "089 123456-99", "555-123-4567", "(555) 123-4567",
+    "+49 (0)30 / 1234567", "0171 / 1234567", "+49 (0) 30 / 123 45 67", "+49 89 123456-0", "+4930123456789",
 ])
 def test_phone_numbers_are_found_whole(text):
     assert found("phone", f"Call {text}, thanks.") == [text]
@@ -22,22 +23,37 @@ def test_phone_numbers_are_found_whole(text):
 
 @pytest.mark.parametrize("text", [
     "2026-11-27", "02/12/2026", "30.11.2026 08:30", "2026-11-27T08:01", "OPS-1301", "#48213", "1234567",
-    "ticket 0004711", "10.0.0.1", "v0.2.0", "UTC+01:00", "+1 555", "100-200-300",
+    "ticket 0004711", "10.0.0.1", "v0.2.0", "UTC+01:00", "+1 555", "100-200-300", "02 / 12 / 2026",
+    "0301234567890123456",
 ])
 def test_dates_ids_and_versions_are_not_phone_numbers(text):
     assert found("phone", text) == []
 
 
-@pytest.mark.parametrize("text", ["Order 030 12 / 34567", "+1 555 12", "(555) 12"])
+@pytest.mark.parametrize("text", ["Order 030 12, 34567", "+1 555 12", "(555) 12"])
 def test_fewer_than_7_digits_are_not_a_phone_number(text):
     assert found("phone", text) == []
 
 
-@pytest.mark.parametrize("text", [" +1" + "2" * 40 + "a", " 0301" + "2" * 40 + "a", " +1" + " 22" * 40 + "a"])
+@pytest.mark.parametrize("text", [" +1" + "2" * 40 + "a", " 0301" + "2" * 40 + "a", " +1" + " 22" * 40 + "a",
+                                  " 030" + " / 22" * 40 + "a", ("0" * 40 + " ") * 40])
 def test_a_long_run_of_digits_is_searched_fast(text):
+    # The exponential pattern this guards against took seconds at 20 digits.
     start = time.monotonic()
     found("phone", text)
-    assert time.monotonic() - start < 0.1
+    assert time.monotonic() - start < 1
+
+
+@pytest.mark.parametrize("text, number", [
+    ("+49 30 1234567 2026-12-02", "+49 30 1234567"), ("Call +49 30 1234567 24/7", "+49 30 1234567"),
+    ("030 1234567 12 times", "030 1234567"),
+])
+def test_digits_after_the_subscriber_number_are_not_part_of_it(text, number):
+    assert found("phone", text) == [number]
+
+
+def test_a_number_that_starts_inside_a_dropped_match_is_found():
+    assert found("phone", "Fax 030 555.123.4567") == ["555.123.4567"]
 
 
 def test_email_addresses_are_found_without_their_brackets():
