@@ -23,9 +23,9 @@ class Finder(Protocol):
 # single separators (one of " .-", or a slash or parenthesis with or
 # without a space on each side), with a leading + or ( kept. Each group is
 # taken whole (\d++) and every repeat needs a separator, so a run costs
-# linear time to find. A letter right after the last group does not end
-# the run early: HTML flattened to text gives "030 1234567Fax".
-_RUN = re.compile(r"(?<![\w+])[+(]?\d++(?:(?:[ .-]| ?/ ?| ?\( ?| ?\) ?)\d++)*")
+# linear time to find. A letter beside a run does not cut it short: HTML
+# flattened to text gives "Tel+49 30 1234567" and "030 1234567Fax".
+_RUN = re.compile(r"(?<![\d+])[+(]?\d++(?:(?:[ .-]| ?/ ?| ?\( ?| ?\) ?)\d++)*")
 _GROUP = re.compile(r"\d+")
 # A Match for a span of text, since a Finder gives matches: _SPAN.fullmatch(text, start, end).
 _SPAN = re.compile(r"(?s:.+)")
@@ -45,7 +45,10 @@ class _Phones:
     ends the one before only when the groups up to the next such group
     would take that one past 15 digits: 020 7946 0958 stays one number,
     and 030 123 45 67 / 030 123 45 68 is two, but 020 7946 0958 2026 11 30
-    is split before 0958 as if it were two. So a date or a count right
+    is split before 0958 as if it were two. A number begun with a + is
+    split so only once it has 7 digits; a shorter start that only looks
+    like one is dropped (0228 12 0171 2345678 masks 0171 2345678). Letters
+    touching a run do not shorten it. So a date or a count right
     after a number may be masked with it, and a time such as 0900-1730
     may pass for a number; a date such as 02/12/2026, a version or an id
     starting 00 never starts one.
@@ -74,18 +77,21 @@ def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
     # that could start a number (or the run's end).
     rest, upto_next = [0] * len(groups), [0] * len(groups)
     for k in reversed(range(len(groups))):
-        after = k + 1 < len(groups)
-        rest[k] = sizes[k] + (rest[k + 1] if after else 0)
-        upto_next[k] = sizes[k] + (upto_next[k + 1] if after and not opens[k + 1] else 0)
+        has_next = k + 1 < len(groups)
+        rest[k] = sizes[k] + (rest[k + 1] if has_next else 0)
+        upto_next[k] = sizes[k] + (upto_next[k + 1] if has_next and not opens[k + 1] else 0)
 
     i = 0
     while i < len(groups):
         # The last group of the number starting at group i, if one does.
         last, n = None, 0
+        # A + makes this a number's start for sure, so a group after it does
+        # not cut it short; a short group that only looks like a start does.
+        certain = i == 0 and text[run.start()] == "+"
         if opens[i]:
             for k in range(i, len(groups)):
-                if (k > i and n >= _MIN_DIGITS and opens[k] and rest[k] >= _MIN_DIGITS
-                        and n + upto_next[k] > _MAX_DIGITS):
+                if (k > i and opens[k] and rest[k] >= _MIN_DIGITS and n + upto_next[k] > _MAX_DIGITS
+                        and (n >= _MIN_DIGITS or not certain)):
                     break
                 if n + sizes[k] > _MAX_DIGITS:
                     break

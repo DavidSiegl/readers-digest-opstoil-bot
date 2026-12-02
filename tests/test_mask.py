@@ -60,6 +60,10 @@ def test_a_long_run_of_digits_is_searched_in_linear_time(text):
     ("Tel: 030 1234567Fax: 030 7654321", ["030 1234567", "030 7654321"]),
     ("+49 30 1234 5678Fax", ["+49 30 1234 5678"]),
     ("Call (030 1234567) now", ["(030 1234567)"]),
+    ("Tel+49 30 1234567", ["+49 30 1234567"]),
+    ("Tel: 030 1234567Fax030 7654321", ["030 1234567", "030 7654321"]),
+    ("0228 12 0171 2345678", ["0171 2345678"]),
+    ("030 123 0171 2345678 99", ["0171 2345678 99"]),
 ])
 def test_no_part_of_a_number_is_left_out_even_if_digits_beside_it_go_too(text, numbers):
     assert found("phone", text) == numbers
