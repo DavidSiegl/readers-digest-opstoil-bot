@@ -11,7 +11,8 @@
 # release is published for each merge into main that raises it.
 set -euo pipefail
 
-cd "$(git rev-parse --show-toplevel)"
+top=$(git rev-parse --show-toplevel)
+cd "$top"
 out=dist/release
 rm -rf "$out"
 uv build --quiet --out-dir "$out"
