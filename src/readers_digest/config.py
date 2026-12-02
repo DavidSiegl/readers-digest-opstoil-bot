@@ -15,6 +15,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from readers_digest import mask
 from readers_digest.rules import Kind, Rule, Rules
 
 
@@ -107,7 +108,7 @@ class DigestSettings:
 
 @dataclass(frozen=True)
 class ReviewSettings:
-    """[review]: the command review sends mail and chats to, and who they are read for."""
+    """[review]: the command review sends mail and chats to, who they are read for, and what it masks."""
 
     # Gets the prompt on stdin and must print the model's answer on stdout. None: review is off.
     command: tuple[str, ...] | None = None
@@ -118,6 +119,10 @@ class ReviewSettings:
     # The language reply drafts are written in.
     draft_language: str = "English"
     timeout_s: float = 300
+    # What review masks before the model sees it, as mask.Masker takes it:
+    # (placeholder kind, finder) pairs, the built-in kinds first in
+    # mask.PATTERNS' order, then mask_patterns. Empty: no value is masked.
+    masks: tuple[tuple[str, mask.Finder], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -272,12 +277,15 @@ def _digest(t: "_Table") -> DigestSettings:
 def _review(t: "_Table") -> ReviewSettings:
     d = ReviewSettings()
     command = t.strings("command", [])
+    kinds = t.choices("mask", list(mask.PATTERNS), [])
     s = ReviewSettings(
         command=tuple(command) or None,
         reader=t.string("reader", d.reader),
         about=t.string("about", d.about),
         draft_language=t.string("draft_language", d.draft_language),
         timeout_s=t.number("timeout_s", d.timeout_s),
+        masks=(*((k, f) for k, f in mask.PATTERNS.items() if k in kinds),
+               *((mask.PATTERN_KIND, p) for p in t.regexes("mask_patterns"))),
     )
     t.done()
     return s
@@ -363,11 +371,23 @@ class _Table:
             raise ConfigError(f"{self.where}{key}: must be a list of strings")
         return list(value)
 
+    def choices(self, key: str, choices: list[str], default: Any = _MISSING) -> list[str]:
+        """The key's list, each item one of `choices`."""
+        value = self.strings(key, default)
+        if bad := [v for v in value if v not in choices]:
+            raise ConfigError(f"{self.where}{key}: each must be one of {', '.join(choices)}, not {bad[0]!r}")
+        return value
+
     def regex(self, key: str) -> re.Pattern[str] | None:
         """The key's regular expression, compiled to match case-insensitively; None when it is absent."""
         value = self.opt_string(key)
-        if value is None:
-            return None
+        return None if value is None else self._compile(key, value)
+
+    def regexes(self, key: str) -> list[re.Pattern[str]]:
+        """The key's list of regular expressions, each compiled as regex() does; empty when it is absent."""
+        return [self._compile(key, v) for v in self.strings(key, [])]
+
+    def _compile(self, key: str, value: str) -> re.Pattern[str]:
         try:
             return re.compile(value, re.IGNORECASE)
         except re.error as e:

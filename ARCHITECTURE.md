@@ -68,6 +68,7 @@ not stored. Changing `[digest]` takes effect on the next `show`.
 | `teams/shape.py` | The content-free shape of Teams' replies, for `teams-probe`. |
 | `digest.py` | Turning the store into a `Digest` for a moment in time, and rendering it as Markdown. |
 | `review.py` | Building the review prompt, running the command, checking its answer, rendering review.md. |
+| `mask.py` | Replacing the values `[review] mask` names with placeholders for the model, and putting them back in its answer. |
 | `notify.py` | Deciding what one desktop notification says, so that each thing is announced once. |
 | `lock.py` | One sync or review at a time per state db. |
 | `gui/model.py` | The digest as pages, groups and rows: plain data, tested without GTK. |

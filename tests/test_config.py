@@ -35,12 +35,20 @@ def test_defaults_and_derived_values(cfg):
     ("[[rule]]\nname = \"x\"\nsubject = \"x\"\n", "no .*ticket"),
     ("[[rule]]\nname = \"update\"\nsubject = \"(?P<ticket>x)\"\n", "used twice"),
     ("[[rule]]\nname = \"y\"\nsubject = \"(?P<ticket>x)\"\nurl = \"https://x/\"\n", "must contain {ticket}"),
+    ("[review]\nmask = [\"emails\"]\n", "mask: each must be one of email, phone, not 'emails'"),
+    ("[review]\nmask_patterns = [\"(\"]\n", "mask_patterns: not a regular expression"),
 ])
 def test_mistakes_name_the_key(extra, message):
     # [digest] is already in CONFIG, so those cases replace it instead.
     base = CONFIG.split("[digest]")[0] if extra.startswith("[digest]") else CONFIG
     with pytest.raises(ConfigError, match=message):
         make_config(extra, base)
+
+
+def test_masks_are_the_built_in_kinds_named_in_their_own_order_then_the_patterns():
+    r = make_config("[review]\nmask = [\"phone\", \"email\", \"phone\"]\nmask_patterns = ['acme-\\d+']\n").review
+    assert [k for k, _ in r.masks] == ["email", "phone", "private"]
+    assert r.masks[2][1].search("ACME-42")
 
 
 def test_plain_imap_only_to_this_machine():
