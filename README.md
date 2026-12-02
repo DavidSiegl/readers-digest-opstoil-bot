@@ -259,7 +259,7 @@ systemctl --user enable --now readers-digest.timer
 A failed sync still runs `show`, which puts a banner in the digest and
 notifies once per outage.
 
-Without lingering, systemd stops your user services when your session ends,
+Without lingering, systemd stops your user services when your last session ends,
 so a logout or a crashed desktop kills a run half-way. Lingering keeps them
 running:
 
@@ -267,10 +267,13 @@ running:
 loginctl enable-linger "$USER"
 ```
 
-The timer then also fires while nobody is logged in. Such a run fails at
-`password_command` if that needs an unlocked keyring or agent, and its
-notification has no desktop to go to; the digest and the journal still say
-what happened.
+The timer then also fires while nobody is logged in. Lingering keeps
+socket-activated agents (gpg-agent, a user-unit keyring) running, with what
+they cached before you logged out, so `password_command` may still work, or
+may fail if the secret needs unlocking. A notification needs a desktop:
+with none, `show --notify` fails, so the service is marked failed and the
+next run tries the popup again; it arrives after you log in. The digest and
+the journal say what happened either way.
 
 ## The window
 
