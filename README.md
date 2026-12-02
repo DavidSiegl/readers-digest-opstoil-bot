@@ -259,6 +259,19 @@ systemctl --user enable --now readers-digest.timer
 A failed sync still runs `show`, which puts a banner in the digest and
 notifies once per outage.
 
+Without lingering, systemd stops your user services when your session ends,
+so a logout or a crashed desktop kills a run half-way. Lingering keeps them
+running:
+
+```sh
+loginctl enable-linger "$USER"
+```
+
+The timer then also fires while nobody is logged in. Such a run fails at
+`password_command` if that needs an unlocked keyring or agent, and its
+notification has no desktop to go to; the digest and the journal still say
+what happened.
+
 ## The window
 
 `readers-digest gui` shows the digest in a GTK 4 window, with Sync and

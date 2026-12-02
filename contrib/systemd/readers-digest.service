@@ -3,6 +3,9 @@ Description=Read new mail (and Teams chats, if enabled), then write the digest a
 
 [Service]
 Type=oneshot
+# Python block-buffers stdout into the journal's pipe, so a run killed
+# mid-way (the session ending under it) would lose every line it printed.
+Environment=PYTHONUNBUFFERED=1
 # "-": a failed sync must not skip show, which is what reports the failure
 # (a banner in digest.md and one desktop notification per outage).
 ExecStart=-%h/.local/bin/readers-digest sync
