@@ -70,22 +70,25 @@ def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
     opens = _opens([text[s:e] for s, e in groups], plus_led)
     last_of = _last_groups([e - s for s, e in groups], opens, plus_led)
     for i, last in _taken(last_of):
-        yield _trimmed(text, groups[i][0], groups[last][1])
+        yield _widened(text, groups[i][0], groups[last][1])
 
 
-def _opens(groups: list[str], plus_led: bool) -> list[bool]:
-    """For each digit group of a run, in order, whether a number can start at it; `plus_led`: the run starts with +."""
-    sizes = [len(g) for g in groups]
+def _opens(digits: list[str], plus_led: bool) -> list[bool]:
+    """For each digit group of a run, given as its digits, whether a number can start at it.
 
-    def opens(k: int) -> bool:
-        g = groups[k]
+    `plus_led`: the run starts with +.
+    """
+    sizes = [len(d) for d in digits]
+
+    def can_open(k: int) -> bool:
+        g = digits[k]
         if k == 0 and plus_led:
             return True
         if len(g) >= 3 and g[0] == "0" and g[1] != "0":
             return True
         return sizes[k:k + 3] == [3, 3, 4] and g[0] in "23456789"
 
-    return [opens(k) for k in range(len(groups))]
+    return [can_open(k) for k in range(len(digits))]
 
 
 def _last_groups(sizes: list[int], opens: list[bool], plus_led: bool) -> list[int | None]:
@@ -156,7 +159,7 @@ def _taken(last_of: list[int | None]) -> Iterator[tuple[int, int]]:
         i = last + 1
 
 
-def _trimmed(text: str, s: int, e: int) -> tuple[int, int]:
+def _widened(text: str, s: int, e: int) -> tuple[int, int]:
     """The span text[s:e] of a number's digit groups, widened to a + or parentheses around it that belong to it."""
     if s > 0 and text[s - 1] in "+(":
         s -= 1
