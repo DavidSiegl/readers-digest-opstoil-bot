@@ -1,0 +1,12 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v0.3.0
+_src_path: gh:DavidSiegl/agent-estate
+automerge: true
+ci: github-actions
+gate: python
+python_package: readers_digest
+release: true
+repo: DavidSiegl/readers-digest-opstoil-bot
+review_gate: true
+ticket_sync: true
+tracker: scratch

@@ -23,6 +23,13 @@ Features a fuller version could have; none is started.
 
 ## Open issues
 
+- **v0.2.1's release notes list only the agent-setup pull request.** CI
+  writes them with `--generate-notes`, which lists merged pull requests,
+  and ebb58dc and f64642b reached main without one, so the timer fix they
+  carry is not named. Closed by `gh release edit v0.2.1 --notes-file`
+  with the subjects of `git log --no-merges v0.2.0..v0.2.1` once CI has
+  published v0.2.1 (review 02, F3).
+
 - **The window can still wait on a large sync.** Opening the state db
   takes no write lock when it is current, but SQLite's rollback journal
   makes readers wait while a writer whose changes outgrew its page cache

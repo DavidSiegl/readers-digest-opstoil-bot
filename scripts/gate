@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Run octoflow-gate, the quality gate, on this working tree: the tests with coverage (none
+# for a change to docs alone, below), then the gate, which judges the change since BASE and
+# writes quality.md and quality.json at the repo root, and pytest's JUnit report there,
+# test-results.xml, which gate.yml adds to the job summary.
+#
+#   scripts/gate [BASE]     BASE is any git revision; default the branch main, read as
+#                           refs/heads/main so a tag main cannot stand in (gitrevisions(7)).
+#
+# A change to docs alone (docs/ and Markdown at the top level, agent-estate's owner's
+# rule of 2026-11-05) runs no tests: the gate then judges its linters' findings, such as
+# pymarkdown's, and no tests or coverage. Any other tracked or untracked file differing
+# from BASE, or a git error while looking, runs everything.
+#
+# This script runs the tests and passes their reports, or on a change to docs alone a
+# report of no tests, so the gate never runs the `[[test]]` commands a gate.toml lists.
+# The template writes no gate.toml; a project's own other settings apply as they are. The
+# settings and the linters' rules are BASE's gate.toml and pyproject.toml, as
+# octoflow-gate's README says a CI passes main's (the tree's own only when BASE has
+# neither), so a change to them first applies to the changes after it. This script, pytest's and coverage's options and the tool
+# versions in uv.lock are the tree's, so a change can alter how it is itself judged;
+# auto-merge, where it is set up, trusts a pull request that far (the header of
+# .github/workflows/automerge.yml). What each check means is in
+# https://github.com/DavidSiegl/octoflow-gate/blob/main/docs/quality-gate.md
+#
+# Exit status: 0 for GATE: OK, 1 for GATE: ERROR (quality.md says why), 2 when the change
+# could not be judged: this script failing before the gate runs (no download, a hash
+# mismatch, pytest unable to run the tests, BASE not a commit), or the gate exiting with
+# anything but 0 or 1 (its own 2, an interrupt's 130, a crash), or with 1 but no quality.md
+# (the dynamic loader's 1 where the machine's glibc is older than the release needs). A failing test does not
+# stop the run; the gate reports it.
+#
+# The release tarball is downloaded once per pin, version and SHA-256, into
+# $XDG_CACHE_HOME/octoflow-gate/<version>/<sha256>.tar.gz, and each run checks it against
+# the pinned SHA-256 and unpacks it afresh after the tests, so a test cannot leave a changed gate for later runs.
+# Within a run the tests, running as the same user, can still reach the gate's tools;
+# agent-estate's docs/adr/0001-pull-request-tests-can-reach-the-gate.md says why that is
+# accepted. To move to a newer gate, change both pins to a release's version and the
+# sha256 its .sha256 asset gives.
+set -euo pipefail
+# git must read BASE's objects as they are, not as a refs/replace/ entry the tests wrote.
+export GIT_NO_REPLACE_OBJECTS=1
+# Any failure before the gate runs is "could not judge", whatever the command's status.
+trap 'exit 2' ERR
+
+gate_version=0.16.4
+gate_sha256=f19ddd478d5274e81e0d18057bfbb97f7ee1ad268f261102a78455c40849a49c
+
+base_name=${1:-refs/heads/main}
+tarball="${XDG_CACHE_HOME:-$HOME/.cache}/octoflow-gate/$gate_version/$gate_sha256.tar.gz"
+
+top=$(git rev-parse --show-toplevel)
+cd "$top"
+# The reports and the verdict are gitignored and outlive a run: remove them so a pytest
+# that writes none cannot leave the gate the last run's, nor a run that ends early the last
+# verdict.
+rm -f test-results.xml coverage.xml quality.md quality.json
+
+# Resolved first: a BASE that is no commit fails before the download, and the tests, which
+# run later, cannot move a ref.
+if ! base=$(git rev-parse --verify --quiet "$base_name^{commit}"); then
+	echo "gate: $base_name is not a commit" >&2
+	exit 2
+fi
+
+# pinned FILE: whether FILE is the pinned release tarball.
+pinned() {
+	echo "$gate_sha256  $1" | sha256sum --check --status
+}
+
+if [[ ! -f $tarball ]]; then
+	mkdir -p "$(dirname "$tarball")"
+	# Checked, then renamed within its directory, so neither a wrong download nor a
+	# partial file ever sits under the name another run reads.
+	tmp=$(mktemp "$tarball.XXXXXX")
+	trap 'rm -f "$tmp"' EXIT
+	curl -fsSL "https://github.com/DavidSiegl/octoflow-gate/releases/download/v$gate_version/octoflow-gate-$gate_version.tar.gz" -o "$tmp"
+	if ! pinned "$tmp"; then
+		echo "gate: downloaded octoflow-gate $gate_version does not match the pinned SHA-256" >&2
+		exit 2
+	fi
+	mv "$tmp" "$tarball"
+	trap - EXIT
+fi
+
+# docs_only: whether nothing outside the docs differs from BASE (the header).
+not_docs=(-- . ':(exclude)docs' ':(exclude,glob)*.md')
+docs_only=false
+if git diff --quiet "$base" "${not_docs[@]}" &&
+	untracked=$(git ls-files --others --exclude-standard "${not_docs[@]}") && [[ -z $untracked ]]; then
+	docs_only=true
+fi
+
+reports=()
+if $docs_only; then
+	echo "gate: only docs changed since $base_name: no tests, linters only" >&2
+else
+	# pytest exits 1 when tests failed, which the gate judges; anything else means the
+	# tests did not run (https://docs.pytest.org/en/stable/reference/exit-codes.html).
+	status=0
+	uv run pytest --cov=readers_digest --cov-branch --cov-report=xml --junitxml=test-results.xml || status=$?
+	if ((status > 1)); then
+		echo "gate: pytest exited $status, so the tests did not run" >&2
+		exit 2
+	fi
+	reports=(--tests test-results.xml --coverage coverage.xml)
+fi
+
+# The gate and its settings are unpacked and copied only now that the tests have run, and
+# any report they wrote is removed. The tarball is checked again first: the tests could
+# have replaced it.
+rm -f quality.md quality.json
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$tarball" "$work/gate.tar.gz"
+if ! pinned "$work/gate.tar.gz"; then
+	echo "gate: $tarball does not match the pinned SHA-256; delete it to download it again" >&2
+	exit 2
+fi
+mkdir "$work/gate" "$work/settings"
+tar -xzf "$work/gate.tar.gz" -C "$work/gate"
+if $docs_only; then
+	echo '<testsuites/>' >"$work/no-tests.xml"
+	reports=(--tests "$work/no-tests.xml")
+fi
+# BASE's settings, with BASE's linter rules beside them, where the gate reads them; an empty
+# gate.toml, all defaults, when BASE has rules but no settings (the header).
+touch "$work/settings/gate.toml"
+settings=()
+for f in gate.toml pyproject.toml; do
+	if git cat-file -e "$base:$f" 2>/dev/null; then
+		git show "$base:$f" >"$work/settings/$f"
+		settings=(--config "$work/settings/gate.toml")
+	fi
+done
+
+trap - ERR
+status=0
+uv run "$work/gate/gate" --base "$base" "${settings[@]}" "${reports[@]}" --out quality.md || status=$?
+# Only a 1 with a quality.md is the gate's verdict; the rest is "could not judge" (the header).
+if ((status > 1)) || { ((status == 1)) && [[ ! -f quality.md ]]; }; then
+	status=2
+fi
+exit "$status"
