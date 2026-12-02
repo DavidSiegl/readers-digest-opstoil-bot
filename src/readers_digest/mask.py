@@ -7,7 +7,6 @@ drafts, so the values stay on this machine and the reader still sees them.
 
 import re
 from collections.abc import Iterator, Sequence
-from itertools import accumulate
 from typing import Protocol
 
 
@@ -24,8 +23,9 @@ class Finder(Protocol):
 # single separators (one of " .-", or a slash or parenthesis with or
 # without a space on each side), with a leading + or ( kept. Each group is
 # taken whole (\d++) and every repeat needs a separator, so a run costs
-# linear time to find, and a group touching a letter ends it.
-_RUN = re.compile(r"(?<![\w+])[+(]?\d++(?:(?:[ .-]| ?/ ?| ?\( ?| ?\) ?)\d++)*(?!\w)")
+# linear time to find. A letter right after the last group does not end
+# the run early: HTML flattened to text gives "030 1234567Fax".
+_RUN = re.compile(r"(?<![\w+])[+(]?\d++(?:(?:[ .-]| ?/ ?| ?\( ?| ?\) ?)\d++)*")
 _GROUP = re.compile(r"\d+")
 # A Match for a span of text, since a Finder gives matches: _SPAN.fullmatch(text, start, end).
 _SPAN = re.compile(r"(?s:.+)")
@@ -41,10 +41,14 @@ class _Phones:
     more of a trunk 0 and an area code not starting with 0 (030 1234567,
     0171 / 1234567, (0221) 12 34 56), or as a North American 3-3-4
     (555-123-4567). It takes as many of the groups that follow as keep it
-    to 15 digits, and has at least 7. It ends early only where a second
-    number of 7 digits or more starts. So a date or a count right after a
-    number may be masked with it; a date (02/12/2026), a time, a version
-    or an id starting 00 never starts one.
+    to 15 digits, and has at least 7. A group that could start a number
+    ends the one before only when the groups up to the next such group
+    would take that one past 15 digits: 020 7946 0958 stays one number,
+    and 030 123 45 67 / 030 123 45 68 is two, but 020 7946 0958 2026 11 30
+    is split before 0958 as if it were two. So a date or a count right
+    after a number may be masked with it, and a time such as 0900-1730
+    may pass for a number; a date such as 02/12/2026, a version or an id
+    starting 00 never starts one.
     """
 
     def finditer(self, text: str, /) -> Iterator[re.Match[str]]:
@@ -56,24 +60,32 @@ def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
     """The (start, end) in `text` of each phone number in `run`, a match of _RUN, as _Phones describes them."""
     groups = [g.span() for g in _GROUP.finditer(text, run.start(), run.end())]
     sizes = [e - s for s, e in groups]
-    # The digits from each group to the run's end.
-    rest = list(accumulate(reversed(sizes)))[::-1]
 
     def starts(k: int) -> bool:
-        g = text[groups[k][0]:groups[k][1]]
+        digits = text[groups[k][0]:groups[k][1]]
         if k == 0 and text[run.start()] == "+":
             return True
-        if len(g) >= 3 and g[0] == "0" and g[1] != "0":
+        if len(digits) >= 3 and digits[0] == "0" and digits[1] != "0":
             return True
-        return sizes[k:k + 3] == [3, 3, 4] and g[0] in "23456789"
+        return sizes[k:k + 3] == [3, 3, 4] and digits[0] in "23456789"
+
+    opens = [starts(k) for k in range(len(groups))]
+    # The digits from each group to the run's end, and to the next group
+    # that could start a number (or the run's end).
+    rest, upto_next = [0] * len(groups), [0] * len(groups)
+    for k in reversed(range(len(groups))):
+        after = k + 1 < len(groups)
+        rest[k] = sizes[k] + (rest[k + 1] if after else 0)
+        upto_next[k] = sizes[k] + (upto_next[k + 1] if after and not opens[k + 1] else 0)
 
     i = 0
     while i < len(groups):
         # The last group of the number starting at group i, if one does.
         last, n = None, 0
-        if starts(i):
+        if opens[i]:
             for k in range(i, len(groups)):
-                if k > i and n >= _MIN_DIGITS and starts(k) and rest[k] >= _MIN_DIGITS:
+                if (k > i and n >= _MIN_DIGITS and opens[k] and rest[k] >= _MIN_DIGITS
+                        and n + upto_next[k] > _MAX_DIGITS):
                     break
                 if n + sizes[k] > _MAX_DIGITS:
                     break
@@ -84,10 +96,15 @@ def _numbers(text: str, run: re.Match[str]) -> Iterator[tuple[int, int]]:
             i += 1
             continue
         s, e = groups[i][0], groups[last][1]
-        if s > run.start() and text[s - 1] in "+(":
+        if s > 0 and text[s - 1] in "+(":
             s -= 1
-        if e < run.end() and text[e] == ")":
+        if e < len(text) and text[e] == ")":
             e += 1
+        # A parenthesis the number does not close or open stays outside it.
+        if text[s] == "(" and ")" not in text[s:e]:
+            s += 1
+        if text[e - 1] == ")" and text.count(")", s, e) > text.count("(", s, e):
+            e -= 1
         yield s, e
         i = last + 1
 
