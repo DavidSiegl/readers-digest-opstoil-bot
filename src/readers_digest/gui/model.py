@@ -97,6 +97,9 @@ class View:
     # One key per thing that needs the reader, keyed so that news gets a new
     # key. A key the reader has not seen yet lights the tray icon's dot.
     actions: frozenset[str] = frozenset()
+    # The digest reads Teams and its latest read failed for want of a login: the
+    # window and tray offer teams-login.
+    teams_login: bool = False
 
 
 def build(d: Digest, tz: tzinfo | None = None) -> View:
@@ -121,6 +124,7 @@ def build(d: Digest, tz: tzinfo | None = None) -> View:
         pages=tuple(pages),
         footer=_footer(d, t),
         actions=_actions(d),
+        teams_login=d.teams_enabled and d.teams_runs.needs_login,
     )
 
 

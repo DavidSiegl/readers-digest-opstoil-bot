@@ -175,6 +175,15 @@ def test_failed_sync_is_a_banner_and_an_action(store):
     assert model.summary(v).splitlines()[0] == "0 open tickets"
 
 
+def test_a_teams_failure_wanting_a_login_offers_one_while_teams_is_read(tmp_path):
+    with Store(tmp_path / "state.db", _cfg().rules) as s:
+        s.mark_failed(Source.TEAMS, NOW, "Microsoft wants the password", needs_login=True)
+        assert _view(s, _cfg(teams=True)).teams_login
+        assert not _view(s, _cfg()).teams_login
+        s.mark_failed(Source.TEAMS, NOW + timedelta(minutes=1), "Teams did not load")
+        assert not _view(s, _cfg(teams=True)).teams_login
+
+
 def test_code_stamp_changes_when_a_module_is_replaced_added_or_removed(tmp_path):
     from readers_digest.gui import code_stamp
 

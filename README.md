@@ -283,7 +283,8 @@ opens, and you log in the way Microsoft asks. The session stays in a
 Chromium profile next to the state db, used for nothing else. Later syncs
 reuse it headless and read your unread chats (not channels). When
 Microsoft wants the password again, sync says so, and you run
-`teams-login` again.
+`teams-login` again, or press Log in to Teams on the window's banner or in
+the tray icon's menu, which runs it and then a sync.
 
 This reads the Teams web app's own calls, which Microsoft does not document
 and may change. `readers-digest teams-probe` records their shape, without

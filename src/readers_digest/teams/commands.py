@@ -21,12 +21,13 @@ def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
 
     `db` is the state db's path: the Teams browser profile lives next to
     it. A failure is recorded as Source.TEAMS's, for the digest's banner,
-    and printed to stderr.
+    marked as wanting a login when teams-login would mend it, and printed
+    to stderr.
     """
     now = datetime.now(UTC)
 
-    def failed(why: str) -> int:
-        store.mark_failed(Source.TEAMS, now, why)
+    def failed(why: str, needs_login: bool = False) -> int:
+        store.mark_failed(Source.TEAMS, now, why, needs_login)
         print(f"readers-digest: teams: {why}", file=sys.stderr)
         return EXIT_FAILED
 
@@ -35,9 +36,11 @@ def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
     except ImportError:
         return failed(NO_EXTRA)
     if web.last_login(db) is None:
-        return failed("no Teams login yet: run readers-digest teams-login")
+        return failed("no Teams login yet: run readers-digest teams-login", needs_login=True)
     try:
         convs, msgs, skipped = web.read(db, settings, store.teams_latest())
+    except web.NotLoggedIn as e:
+        return failed(failure_line(e), needs_login=True)
     except (web.TeamsError, web.PlaywrightError, OSError) as e:  # OSError: the profile directory
         return failed(failure_line(e))
     new = store.record_teams(convs, msgs)
