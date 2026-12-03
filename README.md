@@ -320,6 +320,10 @@ the journal say what happened either way.
 
 `readers-digest gui` shows the digest in a GTK 4 window, with Sync and
 Review buttons, links to the tickets, and a copy button for reply drafts.
+Each open ticket has a snooze button (until tomorrow, next Monday, a day
+picked on a calendar, or for good), which runs `readers-digest snooze`;
+snoozed tickets are listed in a folded "Snoozed" group, each with a
+button to unsnooze it.
 Closing it leaves an icon in the tray (a StatusNotifierItem: Waybar, KDE,
 and GNOME with the AppIndicator extension show it), with a dot when
 something new needs you. After an upgrade, the window restarts itself on

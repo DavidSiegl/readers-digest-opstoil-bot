@@ -13,9 +13,11 @@ import argparse
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from functools import partial
 from importlib.resources import as_file, files
 from pathlib import Path
 
@@ -28,7 +30,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 from readers_digest import ARCHIVE, EXIT_FAILED, EXIT_OK, __version__, failure_line  # noqa: E402
 from readers_digest import config as config_  # noqa: E402
 from readers_digest.config import Config, ConfigError  # noqa: E402
-from readers_digest.digest import collect, previous_working_day  # noqa: E402
+from readers_digest.digest import collect, midnight, previous_working_day  # noqa: E402
 from readers_digest.gui import code_stamp, model  # noqa: E402
 from readers_digest.gui.tray import Tray  # noqa: E402
 from readers_digest.store import Store, default_path  # noqa: E402
@@ -366,6 +368,14 @@ class Window(Adw.ApplicationWindow):
         t.set_title(text)
         self.toasts.add_toast(t)
 
+    def snooze(self, ticket: str, until: datetime | None) -> None:
+        """Snooze Row.ticket `ticket` until `until`, None for good, by running readers-digest snooze (run_cli)."""
+        self.run_cli(*model.snooze_command(ticket, until), say_last=True)
+
+    def unsnooze(self, ticket: str) -> None:
+        """End the snooze of Row.ticket `ticket` by running readers-digest unsnooze (run_cli)."""
+        self.run_cli(*model.unsnooze_command(ticket), say_last=True)
+
     def copy(self, text: str, what: str) -> None:
         """Put `text` on the clipboard and toast "copied <what>"."""
         Gdk.Display.get_default().get_clipboard().set(text)
@@ -459,16 +469,76 @@ def _row(r: model.Row, win: Window, key: str) -> Gtk.Widget:
         add(Gtk.Label(label=b.text, use_markup=False, valign=Gtk.Align.CENTER,
                       css_classes=["badge", "warn"] if b.warn else ["badge"]))
     if r.draft:
-        btn = Gtk.Button(icon_name="edit-paste-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
-                         tooltip_text="Copy the model's reply draft, to paste where you answer")
-        btn.connect("clicked", lambda _b, text=r.draft: win.copy(text, "the draft"))
-        add(btn)
+        add(_button("edit-paste-symbolic", "Copy the model's reply draft, to paste where you answer",
+                    partial(win.copy, r.draft, "the draft")))
     if r.link:
-        btn = Gtk.Button(icon_name="adw-external-link-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Open",
-                         css_classes=["flat"])
-        btn.connect("clicked", lambda _b, uri=r.link: win.open_link(uri))
-        add(btn)
+        add(_button("adw-external-link-symbolic", "Open", partial(win.open_link, r.link)))
+    if r.ticket is not None and r.snoozed:
+        add(_button("edit-undo-symbolic", "Unsnooze: list it again", partial(win.unsnooze, r.ticket)))
+    elif r.ticket is not None:
+        add(_snooze_button(r.ticket, win))
     return row
+
+
+def _button(icon: str, tooltip: str, clicked: Callable[[], None]) -> Gtk.Button:
+    """A flat icon button at the end of a row that calls `clicked()` when pressed."""
+    btn = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text=tooltip)
+    btn.connect("clicked", lambda _b: clicked())
+    return btn
+
+
+def _choice(label: str, clicked: Callable[[], None]) -> Gtk.Button:
+    """A flat button labelled `label` in a popover, calling `clicked()` when pressed."""
+    btn = Gtk.Button(label=label, css_classes=["flat"])
+    btn.connect("clicked", lambda _b: clicked())
+    return btn
+
+
+def _snooze_button(ticket: str, win: Window) -> Gtk.MenuButton:
+    """A button whose popover snoozes Row.ticket `ticket`: model.snooze_choices, or until a day picked on a calendar.
+
+    A choice's day is worked out when it is pressed, so a popover left open
+    past midnight still snoozes until the right tomorrow.
+    """
+    popover = Gtk.Popover()
+    button = Gtk.MenuButton(icon_name="alarm-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                            tooltip_text="Snooze: leave it out until a day, or until its state changes",
+                            popover=popover)
+
+    def snooze(until: datetime | None) -> None:
+        popover.popdown()
+        win.snooze(ticket, until)
+
+    def choose(i: int) -> None:
+        snooze(model.snooze_choices(datetime.now().astimezone())[i][1])
+
+    def fill(_button: Gtk.MenuButton) -> None:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6, margin_bottom=6,
+                      margin_start=6, margin_end=6)
+        for i, (label, _until) in enumerate(model.snooze_choices(datetime.now().astimezone())):
+            box.append(_choice(label, partial(choose, i)))
+        # Rebuilt on each open, so it starts on the day after the one it opens on.
+        calendar = Gtk.Calendar()
+        tomorrow = date.today() + timedelta(days=1)
+        calendar.select_day(GLib.DateTime.new_local(tomorrow.year, tomorrow.month, tomorrow.day, 0, 0, 0))
+        box.append(calendar)
+        picked = Gtk.Button(label="Until the day picked")
+
+        def on_picked(_b) -> None:
+            d = calendar.get_date()
+            day = date(d.get_year(), d.get_month(), d.get_day_of_month())
+            # The command refuses a snooze that has ended already.
+            if day <= date.today():
+                win.toast("Pick a day after today")
+                return
+            snooze(midnight(day))
+
+        picked.connect("clicked", on_picked)
+        box.append(picked)
+        popover.set_child(box)
+
+    button.set_create_popup_func(fill)
+    return button
 
 
 class App(Adw.Application):

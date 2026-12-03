@@ -19,6 +19,12 @@ Features a fuller version could have; none is started.
 
 ## Open issues
 
+- **The window's snooze buttons have not run anywhere.** digest/04 asks
+  for a manual run of `readers-digest gui`, but GTK 4 and libadwaita are
+  missing where it was written, and gui/window.py is omitted from
+  coverage: the MenuButton popover, set_create_popup_func, the Calendar
+  date read and the snooze and unsnooze button wiring are unexercised
+  (review 17, finding 2). Closed by that manual run.
 - **The window can still wait on a large sync.** Opening the state db
   takes no write lock when it is current, but SQLite's rollback journal
   makes readers wait while a writer whose changes outgrew its page cache
