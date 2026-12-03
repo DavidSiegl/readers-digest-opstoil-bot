@@ -59,6 +59,15 @@ def test_unparsed_prints_groups_largest_first_with_two_examples(home, cfg, capsy
             main(home, "unparsed", "--days", days)
 
 
+def test_unparsed_suggest_prints_each_group_s_rule_under_it(home, cfg, capsys):
+    with Store(home / "db" / "state.db", cfg.rules) as s:
+        s.record([mail(f"Incident INC-{i}: printer", datetime.now(UTC), sender="desk@x.example") for i in (1, 2)])
+    assert main(home, "unparsed", "--suggest") == 0
+    out = capsys.readouterr().out
+    assert "       # matches 2 of 2\n       [[rule]]\n       name = 'suggested-1'\n" in out
+    assert "       sender = '^desk@x\\.example$'\n" in out
+
+
 def test_a_missing_config_exits_1(home, capsys):
     assert cli.main(["--config", str(home / "nope.toml"), "match", "x"]) == 1
     assert "no such file" in capsys.readouterr().err
