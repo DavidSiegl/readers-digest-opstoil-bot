@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import groupby, pairwise
 
+from readers_digest.config import PATTERN_FLAGS
 from readers_digest.digest import clean
 from readers_digest.rules import Rule, Rules, address
 from readers_digest.store import Mail
@@ -60,36 +61,43 @@ def group(mails: Iterable[Mail]) -> list[Group]:
 class Suggestion:
     """A [[rule]] for one Group's template: only a starting point, to paste into the config and try with `match`."""
 
-    # The [[rule]] table as TOML, ending in a newline. Its subject pattern is
-    # the group's prefix as a literal, the first ticket id after it as the
-    # ticket group and what follows as the title; its sender is the group's
-    # address. No state or category: those are left to the reader.
+    # The [[rule]] table as TOML, ending in a newline, headed by a comment
+    # with `matched`; rule_for() says what its patterns are.
     toml: str
-    # How many of the group's subjects the rule matches, as the config would load it.
+    # How many of the group's subjects the rule matches, as the config would
+    # load it. Counted on the subjects as the group shows them (digest.clean),
+    # which differ from the stored ones only in whitespace, which the rule's
+    # \s+ matches either way, and in control characters.
     matched: int
 
 
-def suggest(g: Group, name: str) -> Suggestion | None:
-    """A rule named `name` reading the subjects of `g`, built from its newest subject.
+def rule_for(g: Group, name: str) -> Suggestion | None:
+    """A rule named `name` reading the subjects of `g`, built from its newest subject; None when that has no id.
 
-    The ticket id is the first Jira-style key (OPS-12) after the prefix,
-    else its first run of digits; one inside the prefix counts only when
-    none follows it. None when the newest subject holds neither.
+    The ticket id is the first Jira-style key (OPS-12, ABC2-7) after the
+    prefix, else the first key in the prefix, else the first run of digits
+    after the prefix, else the first in the prefix. The subject pattern is
+    the text before the id (the prefix, when the id follows it) as a literal,
+    anything up to the id, the id as `ticket`, then the spaces and closing
+    punctuation after it as a literal and the rest, if any, as `title`. A
+    space in a literal is \\s+, as a stored subject may be folded with a tab.
+    The sender pattern is the group's address, left out when it has none.
+    No state or category: those are left to the reader.
     """
     example = g.subjects[0]
-    m = _ID.search(example, len(g.prefix)) or _ID.search(example)
-    if m is None:
+    ident = next((found for pattern in (_KEY, _DIGITS) for start in (len(g.prefix), 0)
+                  if (found := pattern.search(example, start))), None)
+    if ident is None:
         return None
-    literal = g.prefix if m.start() >= len(g.prefix) else example[:m.start()]
-    skip = ".*?" if m.start() > len(literal) else ""
-    ticket = _KEY if m["key"] else r"\d+"
-    rest = example[m.end():]
+    literal = g.prefix if ident.start() >= len(g.prefix) else example[:ident.start()]
+    skip = ".*?" if ident.start() > len(literal) else ""
+    ticket = _KEY.pattern if ident.re is _KEY else _DIGITS.pattern
+    rest = example[ident.end():]
     glue = rest[:len(rest) - len(rest.lstrip(_GLUE))]
     title = "(?P<title>.+)" if rest[len(glue):] else ""
     subject = f"^{_literal(literal)}{skip}(?P<ticket>{ticket}){_literal(glue)}{title}"
     sender = f"^{_literal(g.sender)}$" if g.sender else None
-    # Compiled as the config compiles a rule's patterns (config._Table.regex).
-    rule = Rule(name, re.compile(subject, re.IGNORECASE), re.compile(sender, re.IGNORECASE) if sender else None)
+    rule = Rule(name, re.compile(subject, PATTERN_FLAGS), re.compile(sender, PATTERN_FLAGS) if sender else None)
     rules = Rules([rule])
     matched = sum(rules.match(s, g.sender) is not None for s in g.subjects)
     lines = [f"# matches {matched} of {len(g.subjects)}", "[[rule]]", f"name = {_toml(name)}",
@@ -99,11 +107,11 @@ def suggest(g: Group, name: str) -> Suggestion | None:
     return Suggestion("".join(line + "\n" for line in lines), matched)
 
 
-def format_groups(groups: list[Group], examples: int, with_rules: bool = False) -> str:
+def format_groups(groups: list[Group], examples: int, suggest: bool = False) -> str:
     """`groups`, in group()'s order, as plain-text lines: per sender its mail count, then per group its size,
     prefix and its first `examples` subjects. Ends in a newline unless `groups` is empty.
 
-    with_rules adds each group's Suggestion after its subjects, named
+    `suggest` adds each group's rule_for() after its subjects, named
     suggested-1, suggested-2, … in this order, or a line saying there is none.
     """
     lines = []
@@ -115,28 +123,32 @@ def format_groups(groups: list[Group], examples: int, with_rules: bool = False) 
         for g in of_sender:
             lines.append(f"  {len(g.subjects)}  {g.prefix or '(no subject)'}")
             lines += [f"       {s or '(no subject)'}" for s in g.subjects[:examples]]
-            if with_rules:
-                s = suggest(g, f"suggested-{next(numbered)}")
-                toml = s.toml.splitlines() if s else ["(no ticket id to read: no rule suggested)"]
+            if suggest:
+                rule = rule_for(g, f"suggested-{next(numbered)}")
+                toml = rule.toml.splitlines() if rule else ["(no ticket id to read: no rule suggested)"]
                 lines += [f"       {line}" for line in toml]
     return "".join(line + "\n" for line in lines)
 
 
-# What suggest() takes for a ticket id: a Jira-style key, else a run of digits.
-_KEY = r"[A-Z]+-\d+"
-_ID = re.compile(rf"\b(?P<key>{_KEY})\b|\d+")
-# Characters between a ticket id and the title that are taken as part of the template.
-_GLUE = " ()[]{}<>:#-–—.,;|/"
+# What rule_for() takes for a ticket id: a Jira-style key, else a run of digits.
+_KEY = re.compile(r"\b[A-Z][A-Z0-9]*-\d+\b")
+_DIGITS = re.compile(r"\d+")
+# What rule_for() takes, after the id, as template text rather than the
+# title's start: spaces, separators and closing brackets. Never an opening
+# bracket or "#", which start titles ("[P1] Disk full").
+_GLUE = " )]}>:-–—.,;|/"
 
 
 def _literal(s: str) -> str:
-    """`s` as a pattern matching it literally, escaping only what a regular expression gives a meaning."""
-    return re.sub(r"([\\.^$*+?{}\[\]()|])", r"\\\1", s)
+    """A pattern matching `s`, escaping only what a regular expression gives a meaning, each run of spaces as \\s+."""
+    return re.sub(r" +", r"\\s+", re.sub(r"([\\.^$*+?{}\[\]()|])", r"\\\1", s))
 
 
 def _toml(s: str) -> str:
     """`s` as a TOML string: a literal one, backslashes as they are, unless it holds a quote."""
-    return f"'{s}'" if "'" not in s else json.dumps(s)
+    # ensure_ascii would write a character outside the BMP as a surrogate
+    # pair, which TOML rejects.
+    return f"'{s}'" if "'" not in s else json.dumps(s, ensure_ascii=False)
 
 
 def _prefixes(subjects: list[str]) -> list[str]:

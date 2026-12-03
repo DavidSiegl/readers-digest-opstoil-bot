@@ -19,6 +19,10 @@ from readers_digest import mask
 from readers_digest.rules import Kind, Rule, Rules
 
 
+# How the config compiles every regular expression it holds: case-insensitively.
+PATTERN_FLAGS = re.IGNORECASE
+
+
 class ConfigError(Exception):
     """The config file is missing, is not TOML, or has a key that is missing, unknown or of the wrong type."""
 
@@ -387,7 +391,7 @@ class _Table:
 
     def _compile(self, key: str, value: str) -> re.Pattern[str]:
         try:
-            return re.compile(value, re.IGNORECASE)
+            return re.compile(value, PATTERN_FLAGS)
         except re.error as e:
             raise ConfigError(f"{self.where}{key}: not a regular expression: {e}") from None
 

@@ -59,7 +59,7 @@ def test_unparsed_prints_groups_largest_first_with_two_examples(home, cfg, capsy
             main(home, "unparsed", "--days", days)
 
 
-def test_unparsed_suggest_prints_a_rule_that_match_then_reads(home, cfg, capsys):
+def test_unparsed_suggest_prints_each_group_s_rule_under_it(home, cfg, capsys):
     with Store(home / "db" / "state.db", cfg.rules) as s:
         s.record([mail(f"Incident INC-{i}: printer", datetime.now(UTC), sender="desk@x.example") for i in (1, 2)])
     assert main(home, "unparsed", "--suggest") == 0

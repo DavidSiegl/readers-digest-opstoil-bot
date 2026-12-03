@@ -260,7 +260,7 @@ UNPARSED_EXAMPLES = 2
 def unparsed(store: Store, days: int | None, suggest: bool = False) -> int:
     """Print the unparsed mail of tickets folders as unparsed.group groups it, of the last `days` days or all.
 
-    With `suggest`, each group is followed by the rule unparsed.suggest makes for it.
+    With `suggest`, each group is followed by the rule unparsed.rule_for makes for it.
     """
     since = None if days is None else _now() - timedelta(days=days)
     groups = unparsed_.group(store.unparsed_mail(since))

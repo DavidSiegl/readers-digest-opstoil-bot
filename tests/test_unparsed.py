@@ -2,7 +2,7 @@ import pytest
 from conftest import at, mail, make_config
 
 from readers_digest.rules import Rules
-from readers_digest.unparsed import Group, Suggestion, format_groups, group, suggest
+from readers_digest.unparsed import Group, Suggestion, format_groups, group, rule_for
 
 
 def test_subjects_group_by_the_longest_word_prefix_they_share_with_another():
@@ -43,7 +43,7 @@ def test_a_repeated_subject_stays_in_its_template_s_group():
 def suggested(subjects: list[str], sender: str = "jira@x.example") -> Suggestion | None:
     """The suggestion for the group of `subjects`, newest first, all from `sender`, as group() makes it."""
     [g] = group([mail(s, at(len(subjects) - i), sender=sender) for i, s in enumerate(subjects)])
-    return suggest(g, "suggested-1")
+    return rule_for(g, "suggested-1")
 
 
 def loaded(s: Suggestion) -> Rules:
@@ -55,7 +55,13 @@ def loaded(s: Suggestion) -> Rules:
     (["[JIRA] (OPS-12) Disk full", "[JIRA] (OPS-3) Cert"], "OPS-12", "Disk full"),
     (["Build 41 failed on main", "Build 42 passed"], "41", "failed on main"),
     (["[acme/web] Login broken (Issue #12)", "[acme/web] Slow (Issue #9)"], "12", None),
-    (["Request #48213 (it's jammed): open"], "48213", "it's jammed): open"),
+    (["Request #48213 (it's jammed): open"], "48213", "(it's jammed): open"),
+    (["[JIRA] 2 comments on OPS-12: Disk full", "[JIRA] 3 comments on OPS-13: Cert"], "OPS-12", "Disk full"),
+    (["[JIRA] (ABC2-12) Disk full", "[JIRA] (ABC2-13) Cert"], "ABC2-12", "Disk full"),
+    (["Incident INC-7 updated: priority 2", "Incident INC-7 updated: priority 3"], "INC-7",
+     "updated: priority 2"),
+    (["Alert (OPS-12) [P1] Disk full", "Alert (OPS-13) #3 Cert"], "OPS-12", "[P1] Disk full"),
+    (["Bob's \U0001F600 OPS-1 x", "Bob's \U0001F600 OPS-2 y"], "OPS-1", "x"),
 ])
 def test_a_suggestion_loads_as_a_rule_that_reads_the_ticket_and_matches_its_group(subjects, ticket, title):
     s = suggested(subjects)
@@ -63,6 +69,11 @@ def test_a_suggestion_loads_as_a_rule_that_reads_the_ticket_and_matches_its_grou
     m = loaded(s).match(subjects[0], "Jira <jira@x.example>")
     assert (m.rule, m.ticket, m.title, m.state, m.category) == ("suggested-1", ticket, title, None, None)
     assert loaded(s).match(subjects[0], "other@x.example") is None
+
+
+def test_a_suggestion_matches_the_subject_as_stored_not_only_as_shown():
+    s = suggested(["[JIRA] (OPS-1) Disk full", "[JIRA] (OPS-2) Cert"])
+    assert loaded(s).match("[JIRA]  (OPS-1)\tDisk full", "jira@x.example").ticket == "OPS-1"
 
 
 def test_a_suggestion_counts_the_subjects_it_does_not_match():
@@ -77,18 +88,18 @@ def test_no_suggestion_without_a_ticket_id_and_no_sender_line_without_a_sender()
     assert "sender" not in s.toml and s.matched == 1
 
 
-def test_format_groups_with_rules_appends_each_group_s_suggestion():
+def test_format_groups_with_suggest_appends_each_group_s_suggestion():
     groups = group([mail("Build 41 failed", at(1)), mail("Build 42 failed", at(2)), mail("Weekly report", at(3))])
-    text = format_groups(groups, 1, with_rules=True)
+    text = format_groups(groups, 1, suggest=True)
     assert text == (
         "t@example.com: 3 mails\n"
         "  2  Build\n"
         "       Build 42 failed\n"
-        f"{indented(suggest(groups[0], 'suggested-1').toml)}"
+        f"{indented(rule_for(groups[0], 'suggested-1').toml)}"
         "  1  Weekly report\n"
         "       Weekly report\n"
         "       (no ticket id to read: no rule suggested)\n")
-    assert format_groups(groups, 1) == text.replace(indented(suggest(groups[0], "suggested-1").toml), "").replace(
+    assert format_groups(groups, 1) == text.replace(indented(rule_for(groups[0], "suggested-1").toml), "").replace(
         "       (no ticket id to read: no rule suggested)\n", "")
 
 
