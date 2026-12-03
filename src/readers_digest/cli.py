@@ -51,8 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     sh = sub.add_parser("show", help="print the digest and write digest.md next to the state db")
     sh.add_argument("--all", action="store_true", help="every ticket, not only those in [digest] focus")
     sh.add_argument("--since", type=_timestamp, default=None, metavar="TS",
-                    help="ISO 8601 time for the new and closed sections and new mail; without a zone it is local"
-                         " time (default: start of the previous working day)")
+                    help="ISO 8601 time for the new, changed and closed sections and new mail; without a zone it is"
+                         " local time (default: start of the previous working day)")
     sh.add_argument("--notify", action="store_true", help="send a desktop notification for what is new")
     sh.add_argument("--quiet", action="store_true", help="do not print the digest")
 

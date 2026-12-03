@@ -26,7 +26,9 @@ Ticket systems send a mail for every change: created, assigned, commented,
 state changed, reminder. `readers-digest` reads those notifications over
 IMAP, works out from their subjects which tickets are open and what state
 each is in, and writes one short digest: what is open by state, what is new
-since the previous working day, what has gone quiet, and what closed.
+or changed state since the previous working day, what has gone quiet, and
+what closed. For a shift handover, `readers-digest show --since` the
+shift's start lists what happened since then instead.
 
 The rest of your mail and your unread Teams chats go to a model review.
 Connect any language model you can run as a command, local or hosted, and
@@ -55,6 +57,10 @@ before you choose where it goes (see [Review](#review)).
 
 ## New since 2026-11-26 00:00 (2)
 ...
+## Changed since 2026-11-26 00:00 (1)
+
+- [OPS-1290](<https://jira.example.com/browse/OPS-1290>) · Rotate TLS certificates · OPS · Open since 2026-11-26 14:10
+
 ## Stale: no mail for 5 days or more (2)
 ...
 ## Closed since 2026-11-26 00:00 (1)

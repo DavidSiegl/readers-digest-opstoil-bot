@@ -155,12 +155,15 @@ def _banners(d: Digest, t) -> tuple[str, ...]:
 
 def _tickets(d: Digest, t) -> Page:
     new = {x.key for x in d.new}
+    changed = {x.key for x in d.changed}
     stale = {x.key for x in d.stale}
-    groups = [Group(f"New since {t(d.since)}", tuple(_open_row(x, d, new, stale) for x in d.new))]
-    groups += [Group(clean(state) if state else "State unknown", tuple(_open_row(x, d, new, stale) for x in xs))
-               for state, xs in d.open_by_state]
+    groups = [Group(f"New since {t(d.since)}", tuple(_open_row(x, d, new, changed, stale) for x in d.new)),
+              Group(f"Changed since {t(d.since)}",
+                    tuple(_open_row(x, d, new, changed, stale) for x in d.changed))]
+    groups += [Group(clean(state) if state else "State unknown",
+                     tuple(_open_row(x, d, new, changed, stale) for x in xs)) for state, xs in d.open_by_state]
     groups.append(Group(stale_heading(d.settings),
-                        tuple(_open_row(x, d, new, stale) for x in d.stale)))
+                        tuple(_open_row(x, d, new, changed, stale) for x in d.stale)))
     groups.append(Group(f"Closed since {t(d.since)}", tuple(_closed_row(x, d) for x in d.closed), folded=True))
     n_open = sum(len(xs) for _, xs in d.open_by_state)
     return Page("tickets", "Tickets", "view-list-symbolic", tuple(groups), n_open)
@@ -174,10 +177,12 @@ def _category(x: Ticket) -> str:
     return clean(x.category) if x.category else "unknown category"
 
 
-def _open_row(x: Ticket, d: Digest, new: set[str], stale: set[str]) -> Row:
+def _open_row(x: Ticket, d: Digest, new: set[str], changed: set[str], stale: set[str]) -> Row:
     badges = []
     if x.key in new:
         badges.append(Badge("new"))
+    if x.key in changed and x.state_at is not None:
+        badges.append(Badge(f"changed {age(d.now - x.state_at)} ago"))
     if x.reminders:
         badges.append(Badge(f"{x.reminders} reminder{'s' if x.reminders > 1 else ''}", warn=x.reminders >= 2))
     if x.key in stale:

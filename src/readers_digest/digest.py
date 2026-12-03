@@ -98,6 +98,10 @@ class Digest:
     open_by_state: list[tuple[str | None, list[Ticket]]]
     # Open, first seen at or after `since`, oldest first.
     new: list[Ticket]
+    # Open, first seen before `since`, that got their current state at or
+    # after it; the oldest change first. A new or closed one is not here:
+    # `new` and `closed` list it.
+    changed: list[Ticket]
     # Open, with no mail for their category's stale_days or more; quietest first.
     stale: list[Ticket]
     # Closed at or after `since`, by when.
@@ -127,7 +131,7 @@ class Digest:
 
 
 def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_only: bool = True) -> Digest:
-    """The digest of what `store` holds, as of `now`, with "new" meaning at or after `since`.
+    """The digest of what `store` holds, as of `now`: tickets new, changed or closed, and mail, at or after `since`.
 
     With focus_only, a ticket whose category DigestSettings.focus does not
     find is left out of every list; one with no category yet stays in.
@@ -152,6 +156,8 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         settings=s,
         open_by_state=_by_state(open_, s.state_order),
         new=[t for t in open_ if t.first_seen >= since],
+        changed=sorted((t for t in open_ if t.first_seen < since and t.state_at is not None and t.state_at >= since),
+                       key=lambda t: (t.state_at, t.id, t.tracker)),
         stale=sorted((t for t in open_ if now - t.last_seen >= timedelta(days=s.stale_days.of(t.category))),
                      key=lambda t: (t.last_seen, t.id, t.tracker)),
         closed=closed,
@@ -244,6 +250,7 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
         out.append("")
 
     _section(out, f"New since {t(d.since)}", [_short_line(x, d) for x in d.new])
+    _section(out, f"Changed since {t(d.since)}", [_changed_line(x, d, t) for x in d.changed])
     _section(out, stale_heading(d.settings), [_stale_line(x, d) for x in d.stale])
     _section(out, f"Closed since {t(d.since)}", [_short_line(x, d) for x in d.closed])
 
@@ -333,6 +340,11 @@ def _open_line(x: Ticket, d: Digest) -> str:
 def _short_line(x: Ticket, d: Digest) -> str:
     return f"- {_ticket(x)} · {md(x.title or '') or '(no title)'} · {_category(x)} · " \
            f"{md(x.state or '') or 'state unknown'}"
+
+
+def _changed_line(x: Ticket, d: Digest, t: Callable[[datetime], str]) -> str:
+    assert x.state_at is not None, "Digest.changed holds only tickets with a state_at"
+    return f"{_short_line(x, d)} since {t(x.state_at)}"
 
 
 def _mail_line(x: Thread, d: Digest, t: Callable[[datetime], str]) -> str:
