@@ -476,8 +476,8 @@ class Store:
         Adds the columns later versions added (_ADDED_COLUMNS), and moves or
         drops what they changed. Tables a version added are left to SCHEMA,
         which makes them; _upgrade's re-match fills in what the new columns
-        hold. A new db
-        (version 0) is left alone: SCHEMA makes its tables whole.
+        hold. A new db (version 0) is left alone: SCHEMA makes its tables
+        whole.
         """
         if version == 0:
             return

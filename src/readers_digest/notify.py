@@ -47,7 +47,7 @@ def decide(store: Store, cfg: Config, since: datetime, now: datetime) -> tuple[s
             keys.append(key)
 
     d = collect(store, cfg, since, now)
-    # Only tickets known to be in focus: one of unknown category or assignee is in the digest, not worth a popup.
+    # Only tickets known to be in focus (focus_known): one of unknown category is in the digest, not worth a popup.
     known = [t for t in d.new if focus_known(t, cfg.digest)]
     # (what N of them are called, the keys announcing them with their names), in the order the line names them.
     news: list[tuple[Callable[[int], str], dict[str, str]]] = [(_new_tickets, {t.key: t.id for t in known})]

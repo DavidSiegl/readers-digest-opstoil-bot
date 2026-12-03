@@ -34,12 +34,19 @@ def test_new_focus_tickets_with_a_known_category_are_announced_once(store, cfg):
     assert run(store, cfg, at(7), since=at(2)) == "1 new ticket (OPS-5)"
 
 
-def test_with_focus_assignee_only_new_tickets_known_to_be_the_readers_are_announced(tmp_path):
+def test_with_focus_assignee_new_tickets_assigned_to_others_are_not_announced_and_unassigned_ones_are(tmp_path):
     cfg = make_config("focus_assignee = '^kim$'\n", base=with_assignee())
     with Store(tmp_path / "state.db", cfg.rules) as s:
         s.record([mail("[OPS-1] mine", at(3), head="Assignee: Kim"),
                   mail("[OPS-2] theirs", at(3), head="Assignee: Sam"), mail("[OPS-3] nobody's yet", at(3))])
-        assert run(s, cfg, at(5), since=at(2)) == "1 new ticket (OPS-1)"
+        assert run(s, cfg, at(5), since=at(2)) == "2 new tickets (OPS-1, OPS-3)"
+
+
+def test_with_focus_assignee_a_section_whose_rule_reads_no_assignee_is_still_announced(tmp_path):
+    cfg = make_config("focus_assignee = '^kim$'\n" + ALERT_RULE, base=with_assignee())
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([mail("[FIRING:1] HighCPU", at(2))])
+        assert run(store, cfg, at(3)) == "Alerts: 1 opened (HighCPU)"
 
 
 def test_more_than_three_new_tickets_are_summed_up(store, cfg):

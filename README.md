@@ -211,7 +211,10 @@ have to write yourself:
   digest shows only your team's queues; `focus_assignee`, one on the assignee
   a rule reads with an `assignee` group, shows only what is assigned to you.
   With both, a ticket must pass both; one whose category or assignee is not
-  known yet passes that filter. `show --all` shows every ticket.
+  known yet passes that filter. A ticket keeps the assignee of its newest
+  mail that names one, so a mail with an empty assignee does not unassign
+  it; a group that captures the tracker's word for nobody ("Unassigned")
+  does. `show --all` shows every ticket.
 
 Then:
 

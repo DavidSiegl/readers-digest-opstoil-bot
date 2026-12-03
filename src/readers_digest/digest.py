@@ -292,8 +292,14 @@ def in_focus(t: Ticket, s: DigestSettings) -> bool:
 
 
 def focus_known(t: Ticket, s: DigestSettings) -> bool:
-    """in_focus(t, s) is not a guess: `t` has a value for each of focus and focus_assignee that is set."""
-    return all(text is not None for _, text in _focuses(t, s))
+    """in_focus(t, s) is not a guess, as far as a popup cares: no focus is set, or `t` has a category.
+
+    An unknown category is a gap in what the rules read, and the ticket
+    may well be outside the focus. An unknown assignee is not counted: it
+    means nobody is assigned yet, or a rule that reads none (an alert),
+    and such a ticket in the category's focus is one to hear about.
+    """
+    return s.focus is None or t.category is not None
 
 
 def _focuses(t: Ticket, s: DigestSettings) -> list[tuple[re.Pattern[str], str | None]]:

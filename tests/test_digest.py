@@ -68,7 +68,8 @@ def test_focus_hides_other_categories_but_keeps_unknown_ones(store, cfg):
 # (category, assignee) of a ticket -> (in_focus, focus_known) under focus '^OPS$' and focus_assignee '^kim$'.
 @pytest.mark.parametrize("category, assignee, focused, known", [
     ("OPS", "Kim", True, True), ("OPS", "Sam", False, True), ("DEV", "Kim", False, True),
-    ("OPS", None, True, False), (None, "Kim", True, False), (None, None, True, False), ("DEV", None, False, False),
+    ("OPS", None, True, True), (None, "Kim", True, False), (None, "Sam", False, False), (None, None, True, False),
+    ("DEV", None, False, True),
 ])
 def test_a_ticket_is_in_focus_when_each_focus_finds_it_or_does_not_know(category, assignee, focused, known):
     s = make_config("focus_assignee = '^kim$'\n").digest
