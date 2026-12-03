@@ -5,6 +5,7 @@ and that the session ended with LOGOUT (see `run`).
 """
 
 import email
+import email.policy
 import imaplib
 import re
 import subprocess
@@ -390,6 +391,32 @@ def test_a_mail_without_an_invite_has_no_calendar(cfg):
     server = FakeServer({"INBOX": {1: msg(1)}})
     [m] = by_folder(run(server, cfg))["INBOX"].mails
     assert m.calendar is None
+
+
+def test_a_mail_whose_parts_cannot_be_parsed_is_kept_with_a_note(cfg, monkeypatch):
+    # The default policy's header parser has raised IndexError on malformed headers (imap._UNREADABLE).
+    parse = email.message_from_bytes
+
+    def failing(raw, *args, policy=email.policy.compat32, **kw):
+        if policy is email.policy.default:
+            raise IndexError("list index out of range")
+        return parse(raw, *args, policy=policy, **kw)
+
+    monkeypatch.setattr(email, "message_from_bytes", failing)
+    server = FakeServer({"INBOX": {1: msg(1)}})
+    [m] = by_folder(run(server, cfg))["INBOX"].mails
+    assert (m.body_text, m.calendar) == (None, None)
+    assert m.body_note == "unreadable body: IndexError: list index out of range"
+
+
+def test_an_invite_in_an_attached_message_or_too_large_is_not_the_mails_calendar(cfg, monkeypatch):
+    forwarded = ("--f\r\nContent-Type: text/plain\r\n\r\nFYI\r\n"
+                 "--f\r\nContent-Type: message/rfc822\r\n\r\nSubject: Standup\r\n"
+                 'Content-Type: multipart/alternative; boundary="b"\r\n\r\n' + INVITE_BODY + "--f--\r\n")
+    server = FakeServer({"INBOX": {1: msg(1, body=forwarded, ctype='multipart/mixed; boundary="f"'),
+                                   2: msg(1, body=INVITE_BODY, ctype='multipart/alternative; boundary="b"')}})
+    monkeypatch.setattr(imap, "MAX_CALENDAR_CHARS", len(INVITE) - 3)
+    assert [m.calendar for m in by_folder(run(server, cfg))["INBOX"].mails] == [None, None]
 
 
 def test_an_html_only_mail_is_turned_into_text(cfg):

@@ -248,3 +248,68 @@ def test_unreadable_invites_and_events_are_left_out_without_raising():
                (sent(1), "BEGIN:VCALENDAR\r\nthis line is no content line\r\nBEGIN:VEVENT\r\n"
                          "UID:x\r\nDTSTART:20261203T120000Z\r\nSUMMARY:Still read\r\nEND:VEVENT\r\nEND:VCALENDAR")]
     assert listed(invites) == [("10:00", "Good"), ("13:00", "Still read")]
+
+
+@pytest.mark.parametrize("rule", ["FREQ=DAILY;INTERVAL=abc", "FREQ=WEEKLY;COUNT=two", "FREQ=DAILY;UNTIL=soon",
+                                  "FREQ=WEEKLY;WKST=XX", "FREQ=MONTHLY;UNTIL=soon", "FREQ=MONTHLY;COUNT=x"])
+def test_a_series_whose_rule_cannot_be_read_is_left_out(rule):
+    bad = event("b", "20261130T090000", "20261130T100000", "Bad rule", f"RRULE:{rule}")
+    good = event("g", "20261203T100000", "20261203T110000", "Good")
+    assert listed([(sent(1), ics(bad)), (sent(1), ics(good))]) == [("10:00", "Good")]
+
+
+def test_a_daily_rule_whose_days_its_interval_never_reaches_or_a_huge_interval_ends():
+    # 30 November is a Monday: every 7th day from it is a Monday, never a Tuesday.
+    never = event("n", "20261130T090000", "20261130T100000", "Never", "RRULE:FREQ=DAILY;INTERVAL=7;BYDAY=TU")
+    once = event("o", "20261130T110000", "20261130T120000", "Once", "RRULE:FREQ=DAILY;INTERVAL=999999999999")
+    weekly = event("w", "20261130T130000", "20261130T140000", "Weekly once",
+                   "RRULE:FREQ=WEEKLY;INTERVAL=999999999999")
+    invites = [(sent(1), ics(never, once, weekly))]
+    assert listed(invites, 3) == []
+    assert listed(invites, 30, 11) == [("11:00", "Once"), ("13:00", "Weekly once")]
+
+
+def test_a_rule_not_expanded_ends_after_count_periods_of_its_freq():
+    monthly = event("m", "20250101T090000", "20250101T100000", "Twice", "RRULE:FREQ=MONTHLY;COUNT=2")
+    invites = [(sent(1), ics(monthly))]
+    assert [m.unexpanded for m in meetings_between(invites, *day(20, 2, 2025))] == [True]
+    assert listed(invites) == []
+
+
+INDIA = """BEGIN:VTIMEZONE
+TZID:India Standard Time
+BEGIN:STANDARD
+DTSTART:16010101T000000
+TZOFFSETFROM:+0530
+TZOFFSETTO:+0530
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010101T000000
+TZOFFSETFROM:+0530
+TZOFFSETTO:+0530
+END:DAYLIGHT
+END:VTIMEZONE
+"""
+
+
+def test_a_vtimezone_without_daylight_time_written_as_two_equal_parts_is_its_offset():
+    e = event("i", "20261203T150000", "20261203T160000", "Bangalore sync", tz="India Standard Time")
+    assert listed([(sent(1), ics(e, zones=INDIA))]) == [("10:30", "Bangalore sync")]
+
+
+def test_a_changed_occurrence_sent_before_its_series_last_changed_no_longer_counts():
+    series = event("s", "20261130T090000", "20261130T100000", "Sync", "RRULE:FREQ=DAILY")
+    moved = event("s", "20261203T110000", "20261203T120000", "Sync (moved)", "SEQUENCE:1",
+                  "RECURRENCE-ID;TZID=W. Europe Standard Time:20261203T090000")
+    later = event("s", "20261130T100000", "20261130T110000", "Sync", "SEQUENCE:2", "RRULE:FREQ=DAILY")
+    assert listed([(sent(1), ics(series)), (sent(2), ics(moved)), (sent(2, 9), ics(later))]) == [("10:00", "Sync")]
+    # The series' new invite may carry the change itself.
+    kept = event("s", "20261203T110000", "20261203T120000", "Sync (moved)", "SEQUENCE:2",
+                 "RECURRENCE-ID;TZID=W. Europe Standard Time:20261203T100000")
+    assert listed([(sent(1), ics(series)), (sent(2, 9), ics(later, kept))]) == [("11:00", "Sync (moved)")]
+
+
+def test_a_join_link_ends_at_a_control_character():
+    e = event("z", "20261203T100000", "20261203T110000", "Zoom", "LOCATION:https://zoom.us/j/1\x1b]0;x\x07")
+    [m] = meetings_between([(sent(1), ics(e))], *day(3))
+    assert m.join_url == "https://zoom.us/j/1"

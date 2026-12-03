@@ -20,7 +20,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from email.errors import MessageError
-from email.message import EmailMessage, Message
+from email.message import EmailMessage, Message, MIMEPart
 from email.utils import parsedate_to_datetime
 
 from readers_digest.config import Account, Folder, Role, Security, SyncSettings
@@ -34,6 +34,11 @@ BODY_CHUNK = 20
 # Characters of a tickets folder's mail's text kept as its head (store.Mail.head):
 # enough for the lines a ticket system puts first, such as a changed status.
 BODY_HEAD_CHARS = 2000
+# Characters of a text/calendar part kept as a mail's invite at most; a larger
+# one is not kept. Exchange's invites, with an HTML copy of the description,
+# stay well below this; a calendar this large is a whole calendar's export,
+# not an invite, and would be read again on every digest.
+MAX_CALENDAR_CHARS = 256 * 1024
 
 # IMAP dates use English month names whatever the locale, so %b won't do.
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -522,10 +527,15 @@ def _body(raw: bytes) -> tuple[str | None, str | None, str | None]:
     """(text, or None and why not, the invite) of a whole message.
 
     The text is its text/plain part, or else its HTML part as text; the
-    invite is the text of its first text/calendar part, None when it has
-    none or it cannot be read. Other attachments are never kept.
+    invite is the text of its first text/calendar part outside attached
+    messages, None when it has none, it cannot be read or it is over
+    MAX_CALENDAR_CHARS. Other attachments are never kept.
     """
-    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    try:
+        # The parser reads each part's headers as it goes, so a malformed one raises here (_UNREADABLE).
+        msg = email.message_from_bytes(raw, policy=email.policy.default)
+    except _UNREADABLE as e:
+        return None, f"unreadable body: {type(e).__name__}: {e}", None
     calendar = _calendar(msg)
     try:
         part = msg.get_body(preferencelist=("plain", "html"))
@@ -542,11 +552,20 @@ def _body(raw: bytes) -> tuple[str | None, str | None, str | None]:
 
 
 def _calendar(msg: EmailMessage) -> str | None:
-    # The text of the first text/calendar part of `msg`; None when it has none or it cannot be read.
+    # The invite of `msg`, as _body says.
     try:
-        return next((_part_text(p) for p in msg.walk() if p.get_content_type() == "text/calendar"), None)
+        text = next((_part_text(p) for p in _own_parts(msg) if p.get_content_type() == "text/calendar"), None)
     except _UNREADABLE:
         return None
+    return text if text is not None and len(text) <= MAX_CALENDAR_CHARS else None
+
+
+def _own_parts(part: MIMEPart) -> Iterator[MIMEPart]:
+    # `part` and the parts inside it, depth first, but not those of an attached message (message/rfc822),
+    # which iter_parts does not enter: an invite forwarded for information is not the reader's own.
+    yield part
+    for p in part.iter_parts():
+        yield from _own_parts(p)
 
 
 def _part_text(part: Message) -> str:

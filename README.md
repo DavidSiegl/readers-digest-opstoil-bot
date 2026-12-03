@@ -190,8 +190,9 @@ have to write yourself:
   join. A cancellation or a newer version of an invite replaces it; an
   invite you declined is still listed, since the mail does not say how you
   answered. Daily and weekly series are worked out day by day; a series of
-  any other rule is listed every day it runs as "recurring, check your
-  calendar". An invite is read with its mail's text, so only from mail
+  any other rule, a monthly one say, is listed on every day from its first
+  to its end as "recurring, check your calendar", since the digest does
+  not work out which days it falls on. An invite is read with its mail's text, so only from mail
   younger than `retention_days` when a sync reads it, and kept from then
   on, even after its text expires or your mail client deletes it, until
   `prune` removes the mail: a series whose invite came before that is not

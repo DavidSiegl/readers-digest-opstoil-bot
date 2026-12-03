@@ -44,7 +44,7 @@ class Badge(NamedTuple):
 
 @dataclass(frozen=True)
 class Row:
-    """One ticket, mail or Teams conversation in a group. Every string is plain text, never markup."""
+    """One ticket, mail, meeting or Teams conversation in a group. Every string is plain text, never markup."""
 
     title: str
     subtitle: str = ""

@@ -41,45 +41,62 @@ def meetings_between(invites: Iterable[tuple[datetime, str]], start: datetime, e
     part) of each invite mail kept, in any order. Of the invites for one
     meeting, or for one changed occurrence of a recurring meeting (one
     with a RECURRENCE-ID), the one with the highest SEQUENCE counts, of
-    equal ones the one sent last; when that one is a METHOD:CANCEL or says
-    STATUS:CANCELLED, the meeting or occurrence is gone, and a cancelled
-    series takes its changed occurrences with it. Invites of other methods
-    (an attendee's REPLY) do not count. A declined meeting is listed: the
-    invite does not say what the reader answered.
+    equal ones the one sent last (RFC 5546 ranks by SEQUENCE, not by
+    order sent); when that one is a METHOD:CANCEL or says STATUS:CANCELLED,
+    the meeting or occurrence is gone. A changed occurrence counts only
+    while it ranks so at least as high as its series' invite that counts:
+    a series' new invite replaces the changes it does not carry, so a
+    cancelled series takes earlier ones with it. Invites of REQUEST and
+    PUBLISH (or no METHOD) and CANCEL count, others (an attendee's REPLY)
+    do not. A declined meeting is listed: the invite does not say what the
+    reader answered.
 
     A meeting is listed when it starts before `end` and ends after
     `start`, or starts at `start`. DAILY and WEEKLY recurrence rules are
     expanded, with INTERVAL, COUNT, UNTIL, BYDAY and EXDATE. A series of
     any other rule is listed as Meeting.unexpanded once, at its time of day
     on the first date that puts it between `start` and `end`, while that
-    date is within its DTSTART and UNTIL. Times are read in their TZID, by zoneinfo or else by the
-    invite's VTIMEZONE (Exchange names zones its own way); with neither,
-    or none named, in the local zone.
+    date is from its DTSTART on, not after its UNTIL, and less than COUNT
+    times INTERVAL periods of its FREQ (a month taken as 31 days, a year
+    as 366) after its DTSTART; a rule that skips periods (the 31st of
+    each month) runs longer than that. Times are read in their TZID, by
+    zoneinfo or else by the invite's VTIMEZONE (Exchange names zones its
+    own way); with neither, or none named, in the local zone.
 
     Never raises for what an invite holds: one that cannot be read, or an
     event in it that cannot, is left out.
     """
     latest = _latest(invites)
-    cancelled_series = {ev.uid for ev in latest if ev.recurrence_id is None and ev.cancelled}
+    series = {ev.uid: ev for ev in latest if ev.recurrence_id is None}
+    counted = [ev for ev in latest if ev.recurrence_id is None or ev.uid not in series
+               or _rank(ev) >= _rank(series[ev.uid])]
     # The occurrences each series' changed ones replace, by their RECURRENCE-ID.
     changed: dict[str, set[object]] = {}
-    for ev in latest:
+    for ev in counted:
         if ev.recurrence_id is not None:
             changed.setdefault(ev.uid, set()).add(ev.recurrence_id)
 
     out = []
-    for ev in latest:
-        if ev.cancelled or ev.uid in cancelled_series:
+    for ev in counted:
+        if ev.cancelled:
             continue
-        if ev.rule is None or ev.recurrence_id is not None:
-            out += [m for m in [_meeting(ev, ev.start)] if _overlaps(m, start, end)]
-        elif _expandable(ev.rule):
-            replaced = changed.get(ev.uid, set())
-            out += [m for s in _starts(ev, end) if _key(s) not in ev.exdates and _key(s) not in replaced
-                    for m in [_meeting(ev, s)] if _overlaps(m, start, end)]
-        elif (m := _unexpanded(ev, start, end)) is not None:
-            out.append(m)
+        try:
+            out += _occurrences(ev, changed.get(ev.uid, set()), start, end)
+        # A date past what datetime holds, from a rule or a time near the year 1 or 9999.
+        except OverflowError:
+            continue
     return sorted(out, key=lambda m: (m.start, m.summary))
+
+
+def _occurrences(ev: "_Event", replaced: set[object], start: datetime, end: datetime) -> list[Meeting]:
+    # The occurrences of `ev` between `start` and `end` but those its changed ones `replaced` (_key of each).
+    if ev.rule is None or ev.recurrence_id is not None:
+        return [m for m in [_meeting(ev, ev.start)] if _overlaps(m, start, end)]
+    if ev.rule.expandable:
+        return [m for s in _starts(ev, end) if _key(s) not in ev.exdates and _key(s) not in replaced
+                for m in [_meeting(ev, s)] if _overlaps(m, start, end)]
+    m = _unexpanded(ev, start, end)
+    return [] if m is None else [m]
 
 
 def _latest(invites: Iterable[tuple[datetime, str]]) -> list["_Event"]:
@@ -88,9 +105,14 @@ def _latest(invites: Iterable[tuple[datetime, str]]) -> list["_Event"]:
     for sent_at, text in invites:
         for ev in _events(text, sent_at):
             key = (ev.uid, ev.recurrence_id)
-            if key not in latest or (ev.sequence, ev.sent_at) >= (latest[key].sequence, latest[key].sent_at):
+            if key not in latest or _rank(ev) >= _rank(latest[key]):
                 latest[key] = ev
     return list(latest.values())
+
+
+def _rank(ev: "_Event") -> tuple[int, datetime]:
+    # Which of two invites for one meeting is newer, as meetings_between says: the higher ranks higher.
+    return ev.sequence, ev.sent_at
 
 
 @dataclass(frozen=True)
@@ -109,8 +131,8 @@ class _Event:
     summary: str
     organizer: str | None
     join_url: str | None
-    # The RRULE's parts by name, values as written; None when it has none.
-    rule: dict[str, str] | None
+    # Its RRULE; None when it has none.
+    rule: "_Rule | None"
     # _key of each EXDATE.
     exdates: frozenset[object] = field(default_factory=frozenset)
 
@@ -132,16 +154,42 @@ class _Component:
         return None if p is None else _unescape(p[1])
 
 
+@dataclass(frozen=True)
+class _Rule:
+    # An RRULE (RFC 5545, 3.3.10), as far as this module reads one.
+    # DAILY, WEEKLY, MONTHLY, ...: a key of _PERIOD.
+    freq: str
+    # At least 1.
+    interval: int
+    # None when it names no COUNT.
+    count: int | None
+    # As _when reads it; None when it names no UNTIL.
+    until: date | datetime | None
+    # The weekdays BYDAY names, 0 for Monday; empty when it names none.
+    days: frozenset[int]
+    # The weekday a week starts on, 0 for Monday.
+    wkst: int
+    # _starts can expand it: DAILY or WEEKLY, no parts but _EXPANDED_PARTS, and BYDAY without ordinals.
+    expandable: bool
+
+
 _WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 # The rule parts _starts expands; a rule with any other is listed unexpanded.
 _EXPANDED_PARTS = {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST"}
+# The longest a period of each FREQ lasts.
+_PERIOD = {"SECONDLY": timedelta(seconds=1), "MINUTELY": timedelta(minutes=1), "HOURLY": timedelta(hours=1),
+           "DAILY": timedelta(days=1), "WEEKLY": timedelta(weeks=1), "MONTHLY": timedelta(days=31),
+           "YEARLY": timedelta(days=366)}
 _BYDAY = re.compile(r"([+-]?\d*)(MO|TU|WE|TH|FR|SA|SU)")
-_URL = re.compile(r"https://[^\s<>\"]+")
+# A character of a link: control characters end one, since the digest is written to terminals, where they
+# would be escape sequences.
+_URL_CHAR = r'[^\s<>"\x00-\x1f\x7f-\x9f]'
+_URL = re.compile(rf"https://{_URL_CHAR}+")
 # Hosts of online meetings, so that a description's other links (a help
 # page, a dial-in list) are not taken for the join link.
 _MEETING_URL = re.compile(
     r"https://(?:[\w-]+\.)*(?:teams\.microsoft\.com/l/meetup-join|teams\.live\.com/meet|zoom\.us/[jw]/"
-    r"|meet\.google\.com/|webex\.com/|gotomeeting\.com/join|whereby\.com/)[^\s<>\"]*")
+    rf"|meet\.google\.com/|webex\.com/|gotomeeting\.com/join|whereby\.com/){_URL_CHAR}*")
 # Properties some calendars put the join link in.
 _URL_PROPS = ("X-MICROSOFT-SKYPETEAMSMEETINGURL", "X-GOOGLE-CONFERENCE")
 _DURATION = re.compile(r"([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
@@ -197,7 +245,7 @@ def _event(c: _Component, method: str, sent_at: datetime, zones: dict[str, tzinf
         summary=c.text("SUMMARY") or "",
         organizer=_organizer(c.first("ORGANIZER")),
         join_url=_join_url(c),
-        rule=None if rrule is None else _rule(rrule),
+        rule=None if rrule is None else _recurrence(rrule),
         exdates=frozenset(_key(_when(params, d, zones)) for params, dates in c.props.get("EXDATE", [])
                           for d in dates.split(",") if d),
     )
@@ -307,9 +355,23 @@ def _rule(text: str) -> dict[str, str]:
     return {k.upper(): v for k, _, v in (part.partition("=") for part in text.split(";") if part)}
 
 
-def _expandable(rule: dict[str, str]) -> bool:
-    return (rule.get("FREQ", "").upper() in ("DAILY", "WEEKLY") and set(rule) <= _EXPANDED_PARTS
-            and all((m := _BYDAY.fullmatch(d)) and not m[1] for d in _list(rule.get("BYDAY"))))
+def _recurrence(text: str) -> _Rule:
+    # RRULE value `text`. Raises ValueError for one without a FREQ or with a part _Rule keeps that it cannot read.
+    parts = _rule(text)
+    freq = parts.get("FREQ", "").upper()
+    if freq not in _PERIOD:
+        raise ValueError(f"not a FREQ: {freq!r}")
+    byday = [_BYDAY.fullmatch(d) for d in _list(parts.get("BYDAY"))]
+    return _Rule(
+        freq=freq,
+        interval=max(1, int(parts.get("INTERVAL", "1"))),
+        count=max(0, int(parts["COUNT"])) if "COUNT" in parts else None,
+        until=_when({}, parts["UNTIL"], {}) if "UNTIL" in parts else None,
+        days=frozenset(_WEEKDAYS.index(m[2]) for m in byday if m),
+        wkst=_WEEKDAYS.index(parts.get("WKST", "MO").upper()),
+        expandable=(freq in ("DAILY", "WEEKLY") and set(parts) <= _EXPANDED_PARTS
+                    and all(m and not m[1] for m in byday)),
+    )
 
 
 def _list(value: str | None) -> list[str]:
@@ -317,49 +379,49 @@ def _list(value: str | None) -> list[str]:
 
 
 def _starts(ev: _Event, end: datetime) -> Iterator[date | datetime]:
-    """The starts of the occurrences of series `ev`, whose rule is _expandable, up to the last before `end`.
+    """The starts of the occurrences of series `ev`, whose rule is expandable, up to the last before `end`.
 
     EXDATE is not applied here: COUNT counts the occurrences it removes
-    (RFC 5545, 3.8.5.1).
+    (RFC 5545, 3.8.5.1). Raises OverflowError for a date past what date holds.
     """
-    rule = ev.rule or {}
-    interval = max(1, int(rule.get("INTERVAL", "1")))
-    count = int(rule["COUNT"]) if "COUNT" in rule else None
-    until = _when({}, rule["UNTIL"], {}) if "UNTIL" in rule else None
-    days = {_WEEKDAYS.index(d) for d in _list(rule.get("BYDAY"))}
-    first = ev.start.date() if isinstance(ev.start, datetime) else ev.start
-    if rule["FREQ"].upper() == "DAILY":
-        dates = _daily(first, interval, days)
+    assert ev.rule is not None, "_occurrences passes only a series"
+    rule = ev.rule
+    first = _date(ev.start)
+    last = end.astimezone(ev.start.tzinfo if isinstance(ev.start, datetime) else None).date()
+    if rule.freq == "DAILY":
+        dates = _daily(first, rule.interval, rule.days, last)
     else:
-        wkst = _WEEKDAYS.index(rule.get("WKST", "MO").upper())
-        dates = _weekly(first, interval, days or {first.weekday()}, wkst)
-    n = 0
-    for d in dates:
+        dates = _weekly(first, rule.interval, rule.days or {first.weekday()}, rule.wkst, last)
+    for n, d in enumerate(dates):
         s = _on(ev.start, d)
-        if _instant(s) >= end or (count is not None and n >= count) or (until is not None and _after(s, until)):
+        if (_instant(s) >= end or (rule.count is not None and n >= rule.count)
+                or (rule.until is not None and _after(s, rule.until))):
             return
-        n += 1
         yield s
 
 
-def _daily(first: date, interval: int, days: set[int]) -> Iterator[date]:
-    # Every `interval`th day from `first` on, those on a weekday of `days` only when it names any.
-    d = first
-    while True:
+def _daily(first: date, interval: int, days: frozenset[int], last: date) -> Iterator[date]:
+    # Every `interval`th day from `first` to `last`, those on a weekday of `days` only when it names any.
+    for k in range((last - first).days // interval + 1):
+        d = first + timedelta(days=k * interval)
         if not days or d.weekday() in days:
             yield d
-        d += timedelta(days=interval)
 
 
-def _weekly(first: date, interval: int, days: set[int], wkst: int) -> Iterator[date]:
-    # The `days` of every `interval`th week, weeks starting on weekday `wkst`, from `first` on.
+def _weekly(first: date, interval: int, days: Iterable[int], wkst: int, last: date) -> Iterator[date]:
+    # The `days` of every `interval`th week, weeks starting on weekday `wkst`, from `first` to `last`.
     week = first - timedelta(days=(first.weekday() - wkst) % 7)
-    while True:
+    for k in range((last - week).days // (7 * interval) + 1):
+        start = week + timedelta(weeks=k * interval)
         for i in range(7):
-            d = week + timedelta(days=i)
-            if d >= first and d.weekday() in days:
+            d = start + timedelta(days=i)
+            if first <= d <= last and d.weekday() in days:
                 yield d
-        week += timedelta(weeks=interval)
+
+
+def _date(x: date | datetime) -> date:
+    # The date of `x` in its own zone.
+    return x.date() if isinstance(x, datetime) else x
 
 
 def _on(start: date | datetime, d: date) -> date | datetime:
@@ -393,16 +455,19 @@ def _overlaps(m: Meeting, start: datetime, end: datetime) -> bool:
 
 def _unexpanded(ev: _Event, start: datetime, end: datetime) -> Meeting | None:
     # Series `ev`, of a rule not expanded, at its time of day on the first date of its zone that puts it
-    # between `start` and `end`; None when there is none from its first date to its UNTIL.
+    # between `start` and `end`; None when there is none in its life, as meetings_between bounds it.
+    assert ev.rule is not None, "_occurrences passes only a series"
+    rule = ev.rule
     zone = ev.start.tzinfo if isinstance(ev.start, datetime) else None
-    first = ev.start.date() if isinstance(ev.start, datetime) else ev.start
-    rule = ev.rule or {}
-    until = _when({}, rule["UNTIL"], {}) if "UNTIL" in rule else None
+    first = _date(ev.start)
+    # Past the longest COUNT periods can last; None for no COUNT.
+    over = None if rule.count is None else ev.start + rule.count * rule.interval * _PERIOD[rule.freq]
     d, last = (x.astimezone(zone).date() for x in (start, end))
     while d <= last:
         s = _on(ev.start, d)
         m = _meeting(ev, s)
-        if d >= first and (until is None or not _after(s, until)) and _overlaps(m, start, end):
+        if (d >= first and (rule.until is None or not _after(s, rule.until)) and (over is None or s < over)
+                and _overlaps(m, start, end)):
             return replace(m, unexpanded=True)
         d += timedelta(days=1)
     return None
@@ -426,7 +491,11 @@ def _vtimezone(c: _Component) -> tzinfo | None:
         std_offset = _offset(std.text("TZOFFSETTO") or "")
         if dst is None:
             return timezone(std_offset)
-        return _YearlyZone(std_offset, _change(std), _offset(dst.text("TZOFFSETTO") or ""), _change(dst))
+        dst_offset = _offset(dst.text("TZOFFSETTO") or "")
+        # Outlook writes a zone without daylight time as a STANDARD and a DAYLIGHT part of one offset, without RRULEs.
+        if dst_offset == std_offset:
+            return timezone(std_offset)
+        return _YearlyZone(std_offset, _change(std), dst_offset, _change(dst))
     except (ValueError, KeyError):
         return None
 
