@@ -4,9 +4,10 @@
 # 3.12). Takes no arguments and needs uv. Exit status 0 when all three are built, non-zero
 # otherwise.
 #
-# scripts/release runs it on a pull request that touches a released path, and the
-# Jenkinsfile's Package stage on main before publishing (scripts/release's header). It must not need, or
-# be given, a token: it runs the build backend and its dependencies.
+# The Jenkinsfile runs it in two stages: Package, through scripts/release, on a pull
+# request that touches a released path, and Release on main before publishing
+# (scripts/release's header). It must not need, or be given, a token: it runs the build
+# backend and its dependencies.
 #
 # The version is pyproject.toml's, set with `uv version` (docs/agents/README.md); a
 # release is published for each merge into main that raises it.

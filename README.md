@@ -399,8 +399,9 @@ path to `readers-digest` in the entry's `Exec=`.
 ## Releasing
 
 Each merge into `main` that raises the version in `pyproject.toml` is released by CI
-(the Jenkinsfile's Release stage), with the sdist, the wheel and `readers-digest.pyz` that `scripts/package`
-builds. [docs/agents/README.md](docs/agents/README.md) says when and how to raise it.
+(the Jenkinsfile's Release stage), with the sdist, the wheel and `readers-digest.pyz`
+that `scripts/package` builds. [docs/agents/README.md](docs/agents/README.md) says when
+and how to raise it.
 One job builds the packages and then publishes them with a token that may write to the
 repo, so a build dependency could reach that token; agent-estate's
 [ADR 0002](https://github.com/DavidSiegl/agent-estate/blob/main/docs/adr/0002-release-token-on-the-untrusted-agent.md)

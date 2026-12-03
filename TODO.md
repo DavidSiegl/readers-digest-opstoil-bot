@@ -94,6 +94,20 @@ Features a fuller version could have; none is started.
   and four nits (review 04 F3-F6: the header's fallbacks and lost compare
   link, two unchecked writes). Template code: closed by agent-estate's
   `.scratch/template-ci/issues/03` and a `copier update`.
+- **Main's ruleset still requires the check `gate`.** The `ci-cd` ruleset
+  wants `gate` from GitHub Actions, which nothing posts since CI moved to
+  Jenkins, so no pull request can merge (review 27 F2). Closed by running
+  agent-estate's `init/github-rules.py DavidSiegl/readers-digest-opstoil-bot
+  --check continuous-integration/jenkins/pr-head --app-id 5456635` once
+  Jenkins reports pr-head on a pull request, before the Jenkins move merges.
+- **Lifting a hold does not merge a pull request.** `automerge.yml`
+  (rendered from agent-estate v0.3.1) runs only on a `status`, and Jenkins
+  posts one only when it builds a head; a draft marked ready, or one whose
+  `no-automerge` label is removed, waits for its next push (review 27 F4).
+  Also from the template: a branch pushed without a pull request is judged
+  since the last release, main's merged commits with it (F6), and
+  `scripts/gate`'s header overruns its wrap (F7). Closed in agent-estate's
+  Jenkins template and a `copier update`.
 - **A chain of replies without References splits.** `Mail.thread_id` is
   the first of References, else In-Reply-To: a reply that sets
   In-Reply-To alone takes its parent's id, not its thread's root, so
