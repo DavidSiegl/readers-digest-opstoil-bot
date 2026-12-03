@@ -124,8 +124,13 @@ library of Python 3.12 or later; the tests run on 3.12 alone.
 - It never types a password into a web page. A password the IMAP server
   rejected is not tried again in the same run, but the next sync tries
   it again (TODO.md, Open issues).
-- It never runs or sends what a model wrote. A reply draft goes to the
-  clipboard when you click its button; sending it is up to you.
+- It never runs or sends what a model wrote. A mail's reply draft opens
+  in an editor in the window, and "Open in mail client" hands the text
+  you edited to your mail client (`xdg-email`, else whatever opens
+  `mailto:` links) as a new message to the sender with a `Re:` subject;
+  you send it from there. The message carries no In-Reply-To or
+  References, which `mailto:` cannot set, so your client may file it
+  outside the thread. A Teams draft goes to the clipboard.
 
 What it keeps: a SQLite database in `~/.local/state/readers-digest/`
 (mode 0600) with the headers of the mail it read, the text of non-ticket
@@ -356,7 +361,9 @@ the journal say what happened either way.
 ## The window
 
 `readers-digest gui` shows the digest in a GTK 4 window, with Sync and
-Review buttons, links to the tickets, and a copy button for reply drafts.
+Review buttons, links to the tickets, a reply button that opens a mail's
+reply draft for editing and then in your mail client, and a copy button
+for Teams drafts.
 Each open ticket has a snooze button (until tomorrow, next Monday, a day
 picked on a calendar, or for good), which runs `readers-digest snooze`;
 snoozed tickets are listed in a folded "Snoozed" group, each with a

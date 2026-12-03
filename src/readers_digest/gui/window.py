@@ -414,8 +414,30 @@ class Window(Adw.ApplicationWindow):
         ).present(self)
 
     def open_link(self, uri: str) -> None:
-        """Open `uri` in the reader's browser."""
+        """Open `uri` with the reader's handler for it: a web page in the browser, a mailto: URI in the mail client."""
         Gtk.UriLauncher(uri=uri).launch(self, None, None, None)
+
+    def write_reply(self, reply: model.Reply, text: str) -> None:
+        """Open a new message in the reader's mail client, as model.reply_uri gives it; the reader sends it there.
+
+        xdg-email opens it, as it knows mail clients' own ways to (Thunderbird's -compose); where it is
+        missing or fails, the mailto: URI goes to its handler (open_link). Returns at once: a mail client
+        that xdg-email starts may keep it running.
+        """
+        uri = model.reply_uri(reply, text)
+        try:
+            proc = Gio.Subprocess.new(["xdg-email", uri], Gio.SubprocessFlags.NONE)
+        except GLib.Error:
+            self.open_link(uri)
+            return
+
+        def done(p: Gio.Subprocess, res: Gio.AsyncResult) -> None:
+            try:
+                p.wait_check_finish(res)
+            except GLib.Error:
+                self.open_link(uri)
+
+        proc.wait_check_async(None, done)
 
 
 def _restore(adj: Gtk.Adjustment, pos: float) -> bool:
@@ -487,8 +509,7 @@ def _row(r: model.Row, win: Window, key: str) -> Gtk.Widget:
         add(Gtk.Label(label=b.text, use_markup=False, valign=Gtk.Align.CENTER,
                       css_classes=["badge", "warn"] if b.warn else ["badge"]))
     if r.draft:
-        add(_button("edit-paste-symbolic", "Copy the model's reply draft, to paste where you answer",
-                    partial(win.copy, r.draft, "the draft")))
+        add(_draft_button(r.draft, r.reply, win))
     if r.link:
         add(_button("adw-external-link-symbolic", "Open", partial(win.open_link, r.link)))
     if r.actions:
@@ -512,6 +533,44 @@ def _choice(label: str, clicked: Callable[[], None]) -> Gtk.Button:
     btn = Gtk.Button(label=label, css_classes=["flat"])
     btn.connect("clicked", lambda _b: clicked())
     return btn
+
+
+def _draft_button(draft: str, reply: model.Reply | None, win: Window) -> Gtk.Button:
+    """The button for a row's `draft`: one that opens it for editing when it has a `reply`, else one that copies it."""
+    if reply:
+        return _button("mail-reply-sender-symbolic", "Reply: edit the model's draft, then open it in your mail client",
+                       partial(_reply_dialog, reply, draft, win))
+    return _button("edit-paste-symbolic", "Copy the model's reply draft, to paste where you answer",
+                   partial(win.copy, draft, "the draft"))
+
+
+def _reply_dialog(reply: model.Reply, draft: str, win: Window) -> None:
+    """Show `draft` for editing, with buttons that copy the edited text or hand it to win.write_reply."""
+    # A text buffer holds plain text, so mail text in the draft is never read as markup.
+    text = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12, left_margin=12,
+                        right_margin=12)
+    text.get_buffer().set_text(draft)
+    dialog = Adw.Dialog(content_width=640, content_height=480)
+    dialog.set_title(f"{reply.subject} → {reply.to}")
+
+    def edited() -> str:
+        buf = text.get_buffer()
+        return buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+
+    def send() -> None:
+        win.write_reply(reply, edited())
+        dialog.close()
+
+    bar = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6)
+    bar.append(_choice("Copy", lambda: win.copy(edited(), "the reply")))
+    send_btn = _choice("Open in mail client", send)
+    send_btn.set_css_classes(["suggested-action"])
+    bar.append(send_btn)
+    view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=text, vexpand=True))
+    view.add_top_bar(Adw.HeaderBar())
+    view.add_bottom_bar(bar)
+    dialog.set_child(view)
+    dialog.present(win)
 
 
 def _actions_button(actions: tuple[Action, ...], win: Window) -> Gtk.MenuButton:

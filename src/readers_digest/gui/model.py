@@ -5,9 +5,12 @@ into widgets. Every string here may come from mail other people wrote, so
 the window must show it as text, never as markup.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
+from email.utils import parseaddr
 from typing import NamedTuple
+from urllib.parse import quote
 
 from readers_digest.digest import (
     RECURRING_UNEXPANDED,
@@ -43,6 +46,34 @@ class Badge(NamedTuple):
     warn: bool = False
 
 
+class Reply(NamedTuple):
+    """The new message a reply to a mail row starts as in the reader's mail client (reply_uri)."""
+
+    # The bare address of the row's latest mail's sender, as "kim@example.com".
+    to: str
+    # The thread's subject with "Re: " before it, unless it starts with a reply prefix already (reply_subject).
+    subject: str
+
+
+# A subject a reply has been made to: "Re:", or Outlook's German "AW:", in any case.
+_REPLY_PREFIX = re.compile(r"\s*(?:re|aw)\s*:", re.IGNORECASE)
+
+
+def reply_subject(subject: str) -> str:
+    """`subject` as a reply's: with "Re: " before it, unless it starts with "Re:" or "AW:" in any case."""
+    return subject if _REPLY_PREFIX.match(subject) else f"Re: {subject}"
+
+
+def reply_uri(reply: Reply, text: str) -> str:
+    """A mailto: URI (RFC 6068) for a new message to `reply.to`, titled `reply.subject`, whose body is `text`.
+
+    Every character of the three that is not plain in a URI is percent-encoded, a `?` or `&` in the address
+    included, so nothing in them adds a recipient or a field; line breaks become CRLF, as RFC 6068 asks.
+    """
+    body = text.replace("\r\n", "\n").replace("\n", "\r\n")
+    return f"mailto:{quote(reply.to, safe='@')}?subject={quote(reply.subject, safe='')}&body={quote(body, safe='')}"
+
+
 @dataclass(frozen=True)
 class Row:
     """One ticket, mail, meeting or Teams conversation in a group. Every string is plain text, never markup."""
@@ -57,8 +88,12 @@ class Row:
     # Pages of the ticket's system the row's actions button offers to open (Ticket.actions); none for no button,
     # as on a closed ticket's row.
     actions: tuple[Action, ...] = ()
-    # The reply the review drafted, which the row's copy button puts on the clipboard.
+    # The reply the review drafted: the reply button opens it for editing when there is a `reply`, else the
+    # copy button puts it on the clipboard.
     draft: str | None = None
+    # Where the draft goes as mail, for a mail row with a draft and a sender address; None for any other row,
+    # a Teams row's included.
+    reply: Reply | None = None
     # Names the row across reloads, so the window can keep it open: a Ticket.key, a Thread.key, a review key.
     key: str = ""
     warn: bool = False
@@ -344,9 +379,17 @@ def _mail_row(x: Thread, d: Digest, t) -> Row:
         badges=size_badge + _tag_badges(tag) + _flag_badges(x),
         details=tuple(details),
         draft=tag.draft if tag else None,
+        reply=_reply(x, tag),
         key=x.key,
         warn=mail_group(x, tag) == 0,
     )
+
+
+def _reply(x: Thread, tag: Tag | None) -> Reply | None:
+    to = parseaddr(x.latest.sender)[1]
+    if not (tag and tag.draft) or "@" not in to:
+        return None
+    return Reply(to, reply_subject(clean(x.subject)))
 
 
 def _teams(d: Digest, t) -> Page:

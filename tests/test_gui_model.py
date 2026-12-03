@@ -134,6 +134,7 @@ def test_mail_page_splits_by_tag_and_folds_noise(store):
     mine = by_title["work/INBOX · for you"].rows
     assert [r.key for r in mine] == [mail_key("<a@x>")] and mine[0].warn and mine[0].draft == "Hi Sam, …"
     assert mine[0].details[0] == "Sam wants a review"
+    assert mine[0].reply == model.Reply("sam@example.com", "Re: Please review")
     assert [r.key for r in by_title["work/INBOX"].rows] == [mail_key("<c@x>")]
     assert model.Badge("not reviewed") in by_title["work/INBOX"].rows[0].badges
     assert by_title["work/INBOX · FYI / noise"].folded
@@ -176,6 +177,44 @@ def _groups(store) -> dict:
 
 def test_empty_mail_folder_still_listed(store):
     assert [g.title for g in _page(_view(store), "mail").groups] == ["work/INBOX"]
+
+
+def test_a_mail_row_has_a_reply_only_with_a_draft_and_a_sender_address(store):
+    drafted = _mail("<a@x>", "Re: Please review", NOW - timedelta(hours=3), "INBOX", "can you look?")
+    undrafted = _mail("<b@x>", "Lunch?", NOW - timedelta(hours=2), "INBOX", "12?")
+    nameless = replace(_mail("<c@x>", "Odd", NOW - timedelta(hours=1), "INBOX", "?"), sender="undisclosed")
+    store.record([drafted, undrafted, nameless])
+    tag_thread(store, [drafted], "me", "request", "", "Sure.")
+    tag_thread(store, [undrafted], "me", "request")
+    tag_thread(store, [nameless], "me", "request", "", "Who?")
+    rows = {r.key: r for g in _page(_view(store), "mail").groups for r in g.rows}
+    # Re: once: the subject already has it.
+    assert rows[mail_key("<a@x>")].reply == model.Reply("sam@example.com", "Re: Please review")
+    assert rows[mail_key("<b@x>")].reply is None
+    assert rows[mail_key("<c@x>")].reply is None and rows[mail_key("<c@x>")].draft == "Who?"
+
+
+@pytest.mark.parametrize("subject, expected", [
+    ("Disk full", "Re: Disk full"),
+    ("RE: Disk full", "RE: Disk full"),
+    ("AW: Platte voll", "AW: Platte voll"),
+    ("Re:Disk", "Re:Disk"),
+    ("Reply needed", "Re: Reply needed"),
+    ("", "Re: "),
+])
+def test_reply_subject_says_re_once(subject, expected):
+    assert model.reply_subject(subject) == expected
+
+
+def test_reply_uri_is_a_mailto_uri_with_everything_percent_encoded():
+    uri = model.reply_uri(model.Reply("a+b@example.com", "Re: 50% & more?"), "Hi,\nyes & no.\r\nBye")
+    assert uri == ("mailto:a%2Bb@example.com?subject=Re%3A%2050%25%20%26%20more%3F"
+                   "&body=Hi%2C%0D%0Ayes%20%26%20no.%0D%0ABye")
+
+
+def test_reply_uri_cannot_be_given_more_recipients_or_fields_by_the_address():
+    uri = model.reply_uri(model.Reply("x@y?cc=evil@z&bcc=w@v", "s"), "")
+    assert uri == "mailto:x@y%3Fcc%3Devil@z%26bcc%3Dw@v?subject=s&body="
 
 
 def test_teams_page_only_when_enabled(tmp_path):
