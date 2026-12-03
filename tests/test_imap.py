@@ -9,7 +9,7 @@ import imaplib
 import re
 import subprocess
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 
 import pytest
@@ -415,30 +415,34 @@ def test_answered_and_flagged_are_read_from_the_flags(cfg):
     assert [(m.answered, m.flagged) for m in mails] == [(True, False), (False, True), (False, False)]
 
 
-def test_a_mail_folder_reads_the_flags_of_its_older_mail_since_a_day_before_flags_since(cfg):
+def mail_since(days_ago):
+    """A mail folder's search for what arrived or was sent since `days_ago` days before TODAY."""
+    return f"UID SEARCH NOT DELETED OR SINCE {imap_date(days_ago)} SENTSINCE {imap_date(days_ago)}"
+
+
+def test_a_mail_folder_reads_the_flags_of_its_older_mail_since_two_days_before_flags_since(cfg):
     o = cfg.sync.overlap_days
-    inbox = {1: msg(o + 4, mid="<old@x>"), 2: msg(o + 3, mid="<reach@x>"), 3: msg(o, mid="<overlap@x>")}
-    server = FakeServer({"INBOX": inbox, "Tickets": {1: msg(o + 3, mid="<t@x>")}}, flags={("INBOX", 2): "\\Answered"})
+    inbox = {1: msg(o + 5, mid="<old@x>"), 2: msg(o + 4, mid="<reach@x>"), 3: msg(o, mid="<overlap@x>")}
+    server = FakeServer({"INBOX": inbox, "Tickets": {1: msg(o + 4, mid="<t@x>")}}, flags={("INBOX", 2): "\\Answered"})
     cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
-    # A day's margin: SINCE compares INTERNALDATE's date in the server's zone, not the reader's.
     r = by_folder(run(server, cfg, cursors, flags_since=TODAY - timedelta(days=o + 2)))
     assert [c for c in searches(server) if "SINCE" in c] == [
-        f"UID SEARCH SINCE {imap_date(o)}", f"UID SEARCH SINCE {imap_date(o)}", f"UID SEARCH SINCE {imap_date(o + 3)}"]
+        f"UID SEARCH SINCE {imap_date(o)}", mail_since(o), mail_since(o + 4)]
     assert [m.message_id for m in r["INBOX"].mails] == ["<overlap@x>"]
     assert [(m.message_id, m.answered, m.body_text) for m in r["INBOX"].flags_only] == [("<reach@x>", True, None)]
     assert fetched(server, imap.BODY_ITEMS)[-1] == "3"
     assert r["Tickets"].flags_only == [] and r["INBOX"].cursor == Cursor("work", "INBOX", 7, 5)
 
 
-def test_a_mail_folder_is_complete_since_a_day_after_its_earliest_search(cfg):
+def test_a_mail_folder_is_complete_since_noon_utc_of_its_earliest_search(cfg):
     def start(days_ago):
-        """Midnight UTC a day after the date `days_ago` days before TODAY."""
-        return datetime.combine(TODAY - timedelta(days=days_ago - 1), datetime.min.time(), UTC)
+        """Noon UTC of the date `days_ago` days before TODAY."""
+        return datetime.combine(TODAY - timedelta(days=days_ago), time(12), UTC)
 
     o = cfg.sync.overlap_days
     cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
     reach = by_folder(run(FakeServer(), cfg, cursors, flags_since=TODAY - timedelta(days=o + 2)))
-    assert reach["INBOX"].complete_since == start(o + 3)  # the flags search, a day before flags_since
+    assert reach["INBOX"].complete_since == start(o + 4)  # the flags search, two days before flags_since
     overlap = by_folder(run(FakeServer(), cfg, cursors))
     assert overlap["INBOX"].complete_since == start(o)
     backfill = by_folder(run(FakeServer(), cfg))
@@ -449,8 +453,40 @@ def test_a_mail_folder_is_complete_since_a_day_after_its_earliest_search(cfg):
 def test_flags_since_within_the_overlap_adds_no_search(cfg):
     server = FakeServer()
     cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
-    run(server, cfg, cursors, flags_since=TODAY - timedelta(days=cfg.sync.overlap_days - 1))
-    assert [c for c in searches(server) if "SINCE" in c] == [f"UID SEARCH SINCE {imap_date(cfg.sync.overlap_days)}"] * 2
+    o = cfg.sync.overlap_days
+    run(server, cfg, cursors, flags_since=TODAY - timedelta(days=o - 2))
+    assert [c for c in searches(server) if "SINCE" in c] == [f"UID SEARCH SINCE {imap_date(o)}", mail_since(o)]
+
+
+@pytest.mark.parametrize("flags_back", [0, 3, 10])
+def test_a_mail_folder_is_complete_since_before_the_digest_starts_in_any_zone(cfg, flags_back):
+    # The digest lists from flags_since's local midnight; the earliest zone is 14 hours ahead of UTC.
+    flags_since = TODAY - timedelta(days=flags_back)
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    r = by_folder(run(FakeServer(), cfg, cursors, flags_since=flags_since))["INBOX"]
+    assert r.complete_since <= datetime.combine(flags_since, time(0), timezone(timedelta(hours=14)))
+
+
+def test_a_mail_sent_within_the_reach_is_read_however_old_its_internaldate(cfg):
+    # A sender's clock far ahead: its Date is in the reach, its INTERNALDATE long before.
+    flags_since = TODAY - timedelta(days=cfg.sync.overlap_days + 2)
+    sent = datetime.combine(flags_since, time(10), UTC)
+    server = FakeServer({"INBOX": {1: (TODAY - timedelta(days=40), raw_mail("hi", sent, mid="<ahead@x>"))}})
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    r = by_folder(run(server, cfg, cursors, flags_since=flags_since))["INBOX"]
+    assert [m.message_id for m in r.mails + r.flags_only] == ["<ahead@x>"]
+    assert r.complete_since <= sent
+
+
+def test_a_mail_folder_leaves_out_mail_marked_deleted(cfg):
+    o = cfg.sync.overlap_days
+    inbox = {1: msg(o + 1, mid="<reach@x>"), 2: msg(1, mid="<overlap@x>"), 6: msg(0, mid="<new@x>")}
+    flags = {("INBOX", u): "\\Seen \\Deleted" for u in inbox} | {("Tickets", 6): "\\Deleted"}
+    server = FakeServer({"INBOX": inbox, "Tickets": {6: msg(0)}}, flags=flags)
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    r = by_folder(run(server, cfg, cursors, flags_since=TODAY - timedelta(days=o + 2)))
+    assert r["INBOX"].mails == r["INBOX"].flags_only == []
+    assert len(r["Tickets"].mails) == 1  # a tickets folder reads what it always read
 
 
 def test_a_mail_without_message_id_gets_a_stable_synthetic_one(cfg):

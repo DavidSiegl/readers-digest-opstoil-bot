@@ -84,9 +84,10 @@ class FolderResult:
     # flags_since): headers and flags, no text. Not to be stored as new
     # mail (Store.update_flags), oldest UID first.
     flags_only: list[Mail] = field(default_factory=list)
-    # For a `mail` folder, every mail still in it sent at or after this
-    # time is in mails or flags_only (or skipped), so one stored from the
-    # folder since then that is in neither has left it. None for a
+    # For a `mail` folder, every mail still in it, not marked \\Deleted, and
+    # sent (its Date) at or after this time is in mails or flags_only, or
+    # skipped; so one stored from the folder since then that is in neither
+    # has left it, unless its headers no longer parse. None for a
     # `tickets` folder, whose mail is never marked gone, and on failure.
     complete_since: datetime | None = None
 
@@ -337,28 +338,41 @@ def _to_read(m: imaplib.IMAP4, f: Folder, cursor: Cursor | None, today: date, fl
     """
     if cursor is None:
         since = today - timedelta(days=s.backfill_days)
-        return _search(m, f, "SINCE", _imap_date(since)), set(), _complete_since(f, since)
+        return _search(m, f, *_since(f, since)), set(), _complete_since(f, since)
     # "n:*" always matches the highest UID, even one below n, so filter.
     newer = {u for u in _search(m, f, "UID", f"{cursor.last_uid + 1}:*") if u > cursor.last_uid}
     again = today - timedelta(days=s.overlap_days)
-    uids = newer | _search(m, f, "SINCE", _imap_date(again))
-    # SINCE compares the date of INTERNALDATE in the zone the server stamped
-    # it in (RFC 3501, 6.4.4), which may not be the reader's: a day earlier
-    # covers any zone.
-    flags_from = flags_since - timedelta(days=1)
+    uids = newer | _search(m, f, *_since(f, again))
+    # The digest lists from flags_since's local midnight, as early as 10:00
+    # UTC the day before (UTC+14); complete_since is noon UTC of the day
+    # searched from, so two days before flags_since keeps it no later.
+    flags_from = flags_since - timedelta(days=2)
     if f.role is not Role.MAIL or flags_from >= again:
         return uids, set(), _complete_since(f, again)
-    return uids, _search(m, f, "SINCE", _imap_date(flags_from)) - uids, _complete_since(f, flags_from)
+    return uids, _search(m, f, *_since(f, flags_from)) - uids, _complete_since(f, flags_from)
+
+
+def _since(f: Folder, d: date) -> tuple[str, ...]:
+    """The SEARCH criteria for the mail of folder `f` that _to_read reads from date `d` on.
+
+    That is mail that arrived on or after `d` (SINCE); of a mail folder,
+    also mail whose Date header names `d` or later (SENTSINCE), so that
+    what FolderResult.complete_since says holds of mail whose Date is
+    long after its arrival.
+    """
+    if f.role is not Role.MAIL:
+        return ("SINCE", _imap_date(d))
+    return ("OR", "SINCE", _imap_date(d), "SENTSINCE", _imap_date(d))
 
 
 def _complete_since(f: Folder, searched_from: date) -> datetime | None:
-    """FolderResult.complete_since of folder `f` when its earliest SINCE search was from `searched_from`."""
+    """FolderResult.complete_since of folder `f` when its earliest _since search was from `searched_from`."""
     if f.role is not Role.MAIL:
         return None
-    # SINCE matches INTERNALDATE's date in the server's zone, and a mail's
-    # Date is a little before its INTERNALDATE: a day later than the search
-    # reached leaves room for both (up to 12 hours of a sender's clock ahead).
-    return datetime.combine(searched_from + timedelta(days=1), time(0), UTC)
+    # SENTSINCE compares the date of the Date header in the sender's zone
+    # (RFC 3501, 6.4.4), as far as 12 hours behind UTC: a Date from noon
+    # UTC on is on `searched_from` or later in every such zone.
+    return datetime.combine(searched_from, time(12), UTC)
 
 
 def _with_bodies(m: imaplib.IMAP4, f: Folder, mails: dict[int, Mail], s: SyncSettings) -> dict[int, Mail]:
@@ -428,6 +442,14 @@ def _why_no_body(mail: Mail, size: int | None, keep_text_from: datetime | None, 
 
 
 def _search(m: imaplib.IMAP4, f: Folder, *criteria: str) -> set[int]:
+    """The UIDs of the mail matching the SEARCH `criteria` in folder `f`, which `m` has open.
+
+    Of a mail folder, mail marked \\Deleted is left out: another client
+    has deleted it, though not yet expunged it. Raises SourceError when
+    the server refuses the search or answers oddly.
+    """
+    if f.role is Role.MAIL:
+        criteria = ("NOT", "DELETED", *criteria)
     typ, data = m.uid("SEARCH", *criteria)
     require_ok(typ, data, f"UID SEARCH {' '.join(criteria)} in {f.name}")
     try:
