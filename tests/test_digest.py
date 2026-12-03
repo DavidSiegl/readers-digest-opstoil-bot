@@ -2,7 +2,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from conftest import ALERT_RULE, CONFIG, at, mail, mail_key, make_config, tag_thread, thread, with_assignee
+from conftest import ALERT_RULE, CONFIG, at, invite, mail, mail_key, make_config, tag_thread, thread, with_assignee
 
 from readers_digest.digest import (
     Thread,
@@ -290,7 +290,35 @@ def test_format_digest_renders_every_section(store):
                     "## Unread in Teams (0)", "Last successful sync: 2026-11-03 10:00 · Unparsed subjects: 1"
                     " · Last Teams read: 2026-11-03 10:00", "- Weekly report"]:
         assert heading in text, heading
+    # No invites, no Today: the digest does not claim a free day.
+    assert "## Today" not in text
     assert text.endswith("\n")
+
+
+def test_today_lists_the_days_meetings_first_in_time_order_and_a_cancelled_one_is_gone(store, cfg):
+    def mail_with(calendar: str, sent: datetime, n: int):
+        return replace(mail(f"Invite {n}", sent, folder="INBOX"), calendar=calendar)
+
+    teams = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_1"
+    store.record([
+        mail_with(invite("p", at(4, 13), 60, "Planning", "ORGANIZER;CN=Kim Doe:mailto:kim@example.com",
+                         f"LOCATION:{teams}"), at(1), 1),
+        mail_with(invite("s", at(4, 11), 30, "Standup [daily]"), at(1), 2),
+        mail_with(invite("r", at(4, 12), 60, "Review"), at(1), 3),
+        mail_with(invite("r", at(4, 12), 60, "Review", method="CANCEL"), at(2), 4),
+        mail_with(invite("m", at(2, 12), 30, "Monthly", "RRULE:FREQ=MONTHLY"), at(1), 5),
+        mail_with(invite("t", at(5, 11), 30, "Tomorrow"), at(1), 6),
+    ])
+    text = format_digest(collect(store, cfg, at(3), at(4)), UTC)
+    lines = text.splitlines()
+    i = lines.index("## Today (3)")
+    assert i < lines.index("## Open (0)")
+    assert lines[i + 2:i + 6] == [
+        "- 11:00–11:30 Standup \\[daily\\]",
+        "- 12:00–12:30 Monthly · recurring, check your calendar",
+        f"- 13:00–14:00 Planning · Kim Doe · [join](<{teams}>)",
+        "",
+    ]
 
 
 def test_text_from_others_cannot_make_a_link_or_markup_in_the_digest(store, cfg):

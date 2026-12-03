@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from conftest import ALERT_REMINDER_RULE, ALERT_RULE, mail_key, tag_thread
+from conftest import ALERT_REMINDER_RULE, ALERT_RULE, invite, mail_key, tag_thread
 
 from readers_digest.config import parse
 from readers_digest.digest import collect
@@ -91,6 +91,21 @@ def test_tickets_page_groups_new_state_and_closed_with_links(store):
     assert p.count == 2
     assert p.groups[0].rows[0].link == "https://tracker.example.com/T-1"
     assert model.Badge("new") in p.groups[0].rows[0].badges
+
+
+def test_mail_page_opens_with_todays_meetings_when_there_are_any(store):
+    assert [g.title for g in _page(_view(store), "mail").groups] == ["work/INBOX"]
+    url = "https://zoom.us/j/123"
+    calendars = [invite("a", NOW + timedelta(hours=2), 30, "Retro", "ORGANIZER:mailto:kim@example.com",
+                        f"DESCRIPTION:Join {url}"),
+                 invite("b", NOW - timedelta(hours=1), 60, "Sync", "RRULE:FREQ=YEARLY")]
+    store.record([replace(_mail(f"<i{n}@x>", "Invite", SINCE, "INBOX"), calendar=c) for n, c in enumerate(calendars)])
+    today = _page(_view(store), "mail").groups[0]
+    assert today.title == "Today"
+    assert [(r.title, r.subtitle, r.link) for r in today.rows] == [
+        ("11:00–12:00 Sync", "recurring, check your calendar", None),
+        ("14:00–14:30 Retro", "kim@example.com", url),
+    ]
 
 
 def test_mail_page_splits_by_tag_and_folds_noise(store):

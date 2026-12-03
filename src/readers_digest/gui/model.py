@@ -10,11 +10,13 @@ from datetime import datetime, timedelta, tzinfo
 from typing import NamedTuple
 
 from readers_digest.digest import (
+    RECURRING_UNEXPANDED,
     Digest,
     Thread,
     age,
     clean,
     mail_group,
+    meeting_time,
     midnight,
     opening_key,
     reopened_text,
@@ -23,6 +25,7 @@ from readers_digest.digest import (
     stale_days_shown,
     stale_heading,
 )
+from readers_digest.meetings import Meeting
 from readers_digest.store import LastRuns, Snooze, Tag, Ticket
 from readers_digest.teams.chat import Unread, link, review_key
 
@@ -41,7 +44,7 @@ class Badge(NamedTuple):
 
 @dataclass(frozen=True)
 class Row:
-    """One ticket, mail or Teams conversation in a group. Every string is plain text, never markup."""
+    """One ticket, mail, meeting or Teams conversation in a group. Every string is plain text, never markup."""
 
     title: str
     subtitle: str = ""
@@ -115,7 +118,7 @@ def build(d: Digest, tz: tzinfo | None = None) -> View:
         local = dt.astimezone(tz)
         return local.strftime("%d.%m." if local.year == d.now.astimezone(tz).year else "%d.%m.%Y")
 
-    pages = [_tickets(d, t, day), _mail(d, t)]
+    pages = [_tickets(d, t, day), _mail(d, t, tz)]
     if d.teams_enabled:
         pages.append(_teams(d, t))
     return View(
@@ -279,9 +282,10 @@ def _reopened_badges(x: Ticket, d: Digest) -> tuple[Badge, ...]:
     return (Badge(text),) if text else ()
 
 
-def _mail(d: Digest, t) -> Page:
-    """Mail threads per folder: for you, then the rest (unreviewed with it), then FYI and noise, folded."""
-    groups = []
+def _mail(d: Digest, t, tz: tzinfo | None) -> Page:
+    """Today's meetings, when there are any; then mail threads per folder: for you, then the rest (unreviewed
+    with it), then FYI and noise, folded."""
+    groups = [Group("Today", tuple(_meeting_row(m, tz) for m in d.meetings))] if d.meetings else []
     for account, folder, xs in d.mail:
         name = f"{clean(account)}/{clean(folder)}"
         split = [tuple(_mail_row(x, d, t) for x in xs if mail_group(x, d.tags.get(x.key)) == g) for g in range(3)]
@@ -296,6 +300,12 @@ def _mail(d: Digest, t) -> Page:
             groups.append(Group(f"{name} · FYI / noise", split[2], folded=True))
     for_me = sum(1 for _, _, xs in d.mail for x in xs if mail_group(x, d.tags.get(x.key)) == 0)
     return Page("mail", "Mail", "mail-unread-symbolic", tuple(groups), for_me)
+
+
+def _meeting_row(m: Meeting, tz: tzinfo | None) -> Row:
+    notes = [clean(m.organizer)] if m.organizer else []
+    notes += [RECURRING_UNEXPANDED] if m.unexpanded else []
+    return Row(f"{meeting_time(m, tz)} {clean(m.summary) or '(no title)'}", " · ".join(notes), link=m.join_url)
 
 
 def _tag_badges(tag: Tag | None) -> tuple[Badge, ...]:

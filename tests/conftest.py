@@ -2,7 +2,7 @@
 
 import tomllib
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -86,6 +86,15 @@ def mail(subject: str, sent: datetime, mid: str | None = None, folder: str = "Ti
     role = "tickets" if folder == "Tickets" else "mail"
     return Mail(mid or f"<{subject}|{sent.isoformat()}@test>", "work", folder, role, sent, sender, subject, body,
                 head=head)
+
+
+def invite(uid: str, start: datetime, minutes: int, summary: str, *extra: str, method: str = "REQUEST") -> str:
+    """The text/calendar part of an invite of `method` to meeting `uid` from `start` for `minutes`; `extra` are
+    more lines of its VEVENT."""
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", f"METHOD:{method}", "BEGIN:VEVENT", f"UID:{uid}", f"SUMMARY:{summary}",
+             f"DTSTART:{start:%Y%m%dT%H%M%SZ}", f"DTEND:{start + timedelta(minutes=minutes):%Y%m%dT%H%M%SZ}", *extra,
+             "END:VEVENT", "END:VCALENDAR"]
+    return "\r\n".join(lines) + "\r\n"
 
 
 def thread(n: int, first: int = 1, root: str = "<t0@x>", subject: str = "Plan") -> list[Mail]:

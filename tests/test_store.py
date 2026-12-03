@@ -202,7 +202,8 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The columns each schema version added, as (table, column), newest first.
-ADDED_COLUMNS = {12: (("message", "assignee"), ("ticket", "assignee")), 11: (("run", "error_wants_login"),),
+ADDED_COLUMNS = {13: (("message", "calendar"),),
+                 12: (("message", "assignee"), ("ticket", "assignee")), 11: (("run", "error_wants_login"),),
                  10: (("message", "section"), ("ticket", "section")),
                  6: (("message", "gone"),),
                  5: (("message", "answered"), ("message", "flagged")),
@@ -228,6 +229,27 @@ def downgrade(db, version: int) -> None:
     con.execute(f"PRAGMA user_version = {version}")
     con.commit()
     con.close()
+
+
+def test_invites_outlive_expired_text_and_mail_gone_from_its_folder(store):
+    invite = replace(mail("Standup", at(2), folder="INBOX", body="Join us"), calendar="BEGIN:VCALENDAR")
+    older = replace(mail("Planning", at(1), folder="INBOX"), calendar="BEGIN:VCALENDAR\r\nMETHOD:CANCEL")
+    store.record([invite, older, mail("No invite", at(3), folder="INBOX")])
+    store.expire_text(at(5))
+    store.mark_gone("work", "INBOX", at(1), [])
+    assert store.invites() == [(at(1), older.calendar), (at(2), invite.calendar)]
+
+
+def test_a_version_12_db_gains_the_invite_of_a_mail_read_again(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    invite = replace(mail("Standup", at(2), folder="INBOX"), calendar="BEGIN:VCALENDAR")
+    with Store(db, cfg.rules) as s:
+        s.record([replace(invite, calendar=None)])
+    downgrade(db, 12)
+    with Store(db, cfg.rules) as s:
+        assert s.invites() == []
+        assert s.record([invite]) == 0
+        assert s.invites() == [(at(2), "BEGIN:VCALENDAR")]
 
 
 def test_a_ticket_keeps_the_assignee_its_newest_mail_naming_one_gives(tmp_path):
