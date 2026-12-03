@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from conftest import ALERT_RULE, CONFIG, make_config
 
@@ -14,6 +16,35 @@ def test_example_config_parses():
     # README's `match` example.
     m = cfg.rules.match("Request #48213 (Printer jammed): In progress", "help@helpdesk.example.com")
     assert (m.ticket, m.state, m.category) == ("48213", "In progress", "Helpdesk")
+
+
+def _uncommented(text: str, first: str) -> str:
+    """`text` with the run of commented-out TOML lines that starts at the first line `first` uncommented."""
+    lines = text.splitlines(keepends=True)
+    i = lines.index(first + "\n")
+    while i < len(lines) and re.match(r"# (\[|[\w-]+ = )", lines[i]):
+        lines[i] = lines[i][2:]
+        i += 1
+    return "".join(lines)
+
+
+def test_example_configs_commented_actions_build_rt_and_jira_dc_links(tmp_path):
+    example = (config.Path(__file__).parent.parent / "config.example.toml").read_text()
+    # The Jira rule's actions come first, then the commented-out RT rule.
+    path = tmp_path / "config.toml"
+    path.write_text(_uncommented(_uncommented(example, "# [rule.actions]"), "# [[rule]]"))
+    rules = config.load(path).rules
+
+    def links(subject: str) -> list[tuple[str, str]]:
+        m = rules.match(subject)
+        return [(a.label, a.url) for a in m.actions]
+    assert links("[JIRA] (OPS-7) Disk full on db01") == [
+        ("Assign", "https://jira.example.com/secure/AssignIssue!default.jspa?key=OPS-7"),
+        ("Comment", "https://jira.example.com/secure/AddComment!default.jspa?key=OPS-7")]
+    assert links("[rt.example.com #48213] Printer jammed") == [
+        ("Take", "https://rt.example.com/Ticket/Display.html?id=48213&Action=Take"),
+        ("Reply", "https://rt.example.com/Ticket/Update.html?id=48213&Action=Respond"),
+        ("Resolve", "https://rt.example.com/Ticket/Update.html?id=48213&Action=Comment&DefaultStatus=resolved")]
 
 
 def test_defaults_and_derived_values(cfg):
@@ -88,9 +119,9 @@ def test_a_rule_may_name_a_section_spaces_around_it_ignored():
     assert [(r.name, r.section) for r in rules] == [("reminder", None), ("update", None), ("alert", "Alerts")]
 
 
-def test_a_rules_actions_are_read_in_the_order_written():
+def test_a_rules_actions_are_read_in_the_order_written_their_labels_stripped():
     rules = make_config("[[rule]]\nname = \"rt\"\nsubject = '^RT #(?P<ticket>\\d+)'\n[rule.actions]\n"
-                        "Take = \"https://rt/{ticket}/take\"\nReply = \"https://rt/{ticket}/reply\"\n").rules.rules
+                        "Take = \"https://rt/{ticket}/take\"\n\" Reply \" = \"https://rt/{ticket}/reply\"\n").rules.rules
     assert [(a.label, a.url) for a in rules[-1].actions] == [("Take", "https://rt/{ticket}/take"),
                                                             ("Reply", "https://rt/{ticket}/reply")]
     assert rules[0].actions == ()

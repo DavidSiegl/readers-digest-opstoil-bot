@@ -54,7 +54,8 @@ class Row:
     details: tuple[str, ...] = ()
     # A web page the row's open button shows in the browser; None for no button.
     link: str | None = None
-    # Pages of the ticket's system the row's actions button offers to open (Ticket.actions); none for no button.
+    # Pages of the ticket's system the row's actions button offers to open (Ticket.actions); none for no button,
+    # as on a closed ticket's row.
     actions: tuple[Action, ...] = ()
     # The reply the review drafted, which the row's copy button puts on the clipboard.
     draft: str | None = None
@@ -277,8 +278,8 @@ def _ticket_arg(x: Ticket) -> str:
 
 
 def _closed_row(x: Ticket, d: Digest) -> Row:
-    return Row(_title(x), f"{clean(x.state or '')} · {_category(x)}", _reopened_badges(x, d), link=x.url,
-               actions=x.actions, key=x.key)
+    # No actions: a closed ticket has nothing left to take or resolve.
+    return Row(_title(x), f"{clean(x.state or '')} · {_category(x)}", _reopened_badges(x, d), link=x.url, key=x.key)
 
 
 def _reopened_badges(x: Ticket, d: Digest) -> tuple[Badge, ...]:

@@ -139,16 +139,19 @@ def test_an_open_ticket_whose_state_changed_since_is_listed_once_under_changed_s
 
 
 def test_a_ticket_line_links_its_actions_after_what_it_says(tmp_path):
-    cfg = make_config("[[rule]]\nname = \"rt\"\nsubject = '^RT #(?P<ticket>\\d+) (?P<title>.+)$'\n"
+    cfg = make_config("[[rule]]\nname = \"rt\"\n"
+                      "subject = '^RT #(?P<ticket>\\d+) (?P<title>.+?)(?: is (?P<state>Resolved))?$'\n"
                       "[rule.actions]\n\"Take [it]\" = \"https://rt.example/{ticket}?Action=Take\"\n"
                       "Reply = \"https://rt.example/{ticket}?Action=Respond\"\n")
     with Store(tmp_path / "state.db", cfg.rules) as s:
-        s.record([mail("RT #5 Printer jammed", at(1)), mail("RT #6 Toner", at(1)), mail("[OPS-1] Disk is now Closed",
-                                                                                         at(1))])
+        s.record([mail("RT #5 Printer jammed", at(1)), mail("RT #6 Toner is Resolved", at(1)),
+                  mail("[OPS-1] Disk is now Closed", at(1))])
         text = format_digest(collect(s, cfg, at(1), at(2)), UTC)
     assert ("- 5 · Printer jammed · unknown category · open 1d · [Take \\[it\\]](<https://rt.example/5?Action=Take>)"
             " · [Reply](<https://rt.example/5?Action=Respond>)") in text
     assert "- [OPS-1](<https://tracker.example.com/OPS-1>) · Disk · OPS · Closed\n" in text
+    # A closed ticket has nothing left to take or resolve.
+    assert "- 6 · Toner · unknown category · Resolved\n" in text
 
 
 def test_tickets_closed_since_are_listed_and_older_closed_ones_are_not(store, cfg):

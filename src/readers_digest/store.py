@@ -233,10 +233,10 @@ _ADDED_COLUMNS = (
     (11, "run", "error_wants_login INTEGER NOT NULL DEFAULT 0"),
     (12, "message", "assignee TEXT"),
     (12, "ticket", "assignee TEXT"),
-    (14, "message", "actions TEXT"),
-    (14, "ticket", "actions TEXT"),
     # An invite: none until a sync reads the mail again (record).
     (13, "message", "calendar TEXT"),
+    (14, "message", "actions TEXT"),
+    (14, "ticket", "actions TEXT"),
 )
 
 
@@ -317,7 +317,8 @@ class Ticket:
     section: str | None = None
     # Who it is assigned to, as its newest mail naming anyone says (rules.Match.assignee); None while none has.
     assignee: str | None = None
-    # Links for doing something to it in its ticket system, as the rule that read its newest mail made them.
+    # Links for doing something to it in its ticket system, as the rule of its newest mail that names any made
+    # them (rules.Match.actions).
     actions: tuple[Action, ...] = ()
 
     @property
@@ -965,21 +966,22 @@ def _refold(con: sqlite3.Connection, keys: set[tuple[str, str]]) -> None:
 def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
     """A ticket's row from its messages, oldest first.
 
-    The latest mail that names a title, category, state, section or assignee wins
-    for each, so a mail read late changes nothing if a newer one says
-    otherwise, and a reminder from a rule naming no section leaves the
-    ticket in its section. state_at is when the ticket entered its state:
+    The latest mail that names a title, category, state, section, assignee or
+    actions wins for each, so a mail read late changes nothing if a newer one
+    says otherwise, and a reminder from a rule naming no section or actions
+    leaves the ticket's. state_at is when the ticket entered its state:
     a state spelled only in another case is the same one, as the digest
-    groups them, and changes the spelling alone. url and actions are the
-    newest mail's, as its rule gives them.
+    groups them, and changes the spelling alone. url is the newest mail's,
+    as its rule gives it.
     """
-    title = category = state = state_at = section = assignee = None
+    title = category = state = state_at = section = assignee = actions = None
     reminders = 0
     for r in history:
         title = r["title"] or title
         category = r["category"] or category
         section = r["section"] or section
         assignee = r["assignee"] or assignee
+        actions = r["actions"] or actions
         if r["kind"] == Kind.REMINDER.value:
             reminders += 1
         elif r["state"] is not None and (state is None or r["state"].casefold() != state.casefold()):
@@ -988,7 +990,7 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
             state = r["state"]
     first, last = history[0], history[-1]
     return (tid, last["url"], title, category, state, state_at, first["sent_at"], last["sent_at"], reminders,
-            section, assignee, last["actions"])
+            section, assignee, actions)
 
 
 def _mail(r: sqlite3.Row) -> Mail:

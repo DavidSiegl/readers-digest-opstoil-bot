@@ -264,10 +264,10 @@ def _rule(t: "_Table") -> Rule:
     section = section.strip() if section is not None else None
     if section == "":
         raise ConfigError(f"{t.where}section: must not be blank")
-    a = t.table("actions")
-    # In the order the file writes them, which TOML keeps.
-    actions = tuple(Action(label, a.string(label)) for label in list(a.raw))
-    a.done()
+    table = t.table("actions")
+    # In the order the file writes them, which TOML keeps; labels stripped as a section is.
+    actions = tuple(Action(label.strip(), table.string(label)) for label in list(table.raw))
+    table.done()
     r = Rule(name, subject, t.regex("sender"), kind, t.opt_string("state"), t.opt_string("category"),
              t.opt_string("url"), t.opt_string("tracker") or "", t.regex("body"), section, actions)
     t.done()

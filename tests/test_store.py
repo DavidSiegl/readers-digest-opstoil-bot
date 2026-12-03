@@ -259,11 +259,13 @@ WITH_ACTIONS = CONFIG.replace('url = "https://tracker.example.com/{ticket}"\n',
                               'Comment = "https://tracker.example.com/comment?key={ticket}"\n', 1)
 
 
-def test_a_ticket_has_the_actions_of_the_rule_of_its_newest_mail(tmp_path):
+def test_a_ticket_keeps_the_actions_of_its_newest_mail_that_has_any(tmp_path):
+    # The reminder rule names no actions, as a tracker's reminder and batched-update rules need not.
     with Store(tmp_path / "state.db", make_config(base=WITH_ACTIONS).rules) as s:
         s.record([mail("[OPS-1] Disk full", at(1)), mail("Reminder: OPS-1", at(2)), mail("[OPS-2] Slow", at(1))])
         assert {t.id: [(a.label, a.url) for a in t.actions] for t in s.tickets()} == {
-            "OPS-1": [],
+            "OPS-1": [("Assign", "https://tracker.example.com/assign?key=OPS-1"),
+                      ("Comment", "https://tracker.example.com/comment?key=OPS-1")],
             "OPS-2": [("Assign", "https://tracker.example.com/assign?key=OPS-2"),
                       ("Comment", "https://tracker.example.com/comment?key=OPS-2")]}
 

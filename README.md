@@ -210,7 +210,9 @@ have to write yourself:
   tickets; rules that name none share one, as every rule did before 0.4.0.
   A rule's `[rule.actions]` table names links for doing something to a
   ticket in its system, each a label and a URL template as `url` is; the
-  digest's ticket lines and the window's ticket rows offer them. Request
+  digest's lines and the window's rows of open tickets offer them. A
+  ticket keeps the actions of its newest mail that has any, so a reminder
+  rule of the same system needs none. Request
   Tracker's take, reply and resolve pages and Jira Data Center's assign
   and comment pages can be built from the ticket's number; GitHub's,
   GitLab's, Jira Cloud's, OTRS's and Zammad's cannot, so they have only

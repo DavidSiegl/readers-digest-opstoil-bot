@@ -72,7 +72,9 @@ state = "Open"
 url = "https://jira.example.com/browse/{ticket}"
 
 # Jira Data Center (not Cloud) has pages to assign and comment on an issue
-# by its key; a rule's actions link to them from the digest and the window:
+# by its key; a rule's actions link to them from the digest and the window.
+# jira-batched below needs none: a ticket keeps the actions of its newest
+# mail that has any.
 # [rule.actions]
 # Assign = "https://jira.example.com/secure/AssignIssue!default.jspa?key={ticket}"
 # Comment = "https://jira.example.com/secure/AddComment!default.jspa?key={ticket}"
