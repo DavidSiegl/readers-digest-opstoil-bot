@@ -44,17 +44,17 @@ def decide(store: Store, cfg: Config, since: datetime, now: datetime) -> tuple[s
 
     d = collect(store, cfg, since, now)
     # Only tickets known to be in focus: one of unknown category is in the digest, not worth a popup.
-    tickets = [t.id for t in d.new if t.category is not None or cfg.digest.focus is None]
+    tickets = {t.key: t.id for t in d.new if t.category is not None or cfg.digest.focus is None}
     chats = {review_key(u): d.teams_titles[u.conversation.id] for u in d.teams_unread
              if any(to_me(u.conversation, m) for m in u.messages)}
-    seen = store.announced(tickets + list(chats))
-    tickets = [k for k in tickets if k not in seen]
+    seen = store.announced([*tickets, *chats])
+    tickets = {k: v for k, v in tickets.items() if k not in seen}
     chats = {k: v for k, v in chats.items() if k not in seen}
     if tickets:
-        parts.append(_list(tickets, f"{len(tickets)} new ticket{'s' if len(tickets) > 1 else ''}"))
+        parts.append(_list(list(tickets.values()), f"{len(tickets)} new ticket{'s' if len(tickets) > 1 else ''}"))
     if chats:
         parts.append(_list(list(chats.values()), f"Teams: {len(chats)} chat{'s' if len(chats) > 1 else ''} for you"))
-    return ("; ".join(parts) or None), keys + tickets + list(chats)
+    return ("; ".join(parts) or None), [*keys, *tickets, *chats]
 
 
 def _list(names: list[str], what: str) -> str:

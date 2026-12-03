@@ -53,12 +53,12 @@ def test_tickets_page_groups_new_state_and_closed_with_links(store):
     p = _page(_view(store), "tickets")
     titles = [g.title for g in p.groups]
     assert titles[0].startswith("New since")
-    assert [r.key for r in p.groups[0].rows] == ["T-1"]
+    assert [r.key for r in p.groups[0].rows] == ["ticket::T-1"]
     assert "Open" in titles
     stale = next(g for g in p.groups if g.title.startswith("Stale"))
-    assert [r.key for r in stale.rows] == ["T-2"]
+    assert [r.key for r in stale.rows] == ["ticket::T-2"]
     closed = p.groups[-1]
-    assert closed.folded and [r.key for r in closed.rows] == ["T-3"]
+    assert closed.folded and [r.key for r in closed.rows] == ["ticket::T-3"]
     assert p.count == 2
     assert p.groups[0].rows[0].link == "https://tracker.example.com/T-1"
     assert model.Badge("new") in p.groups[0].rows[0].badges

@@ -1,10 +1,11 @@
 import os
 import sqlite3
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import pytest
 from conftest import at, mail, make_config
 
+from readers_digest.digest import collect, format_digest
 from readers_digest.store import SCHEMA_VERSION, Cursor, Source, Store, Tag
 from readers_digest.teams.chat import Conversation, Message
 
@@ -30,7 +31,39 @@ def test_fold_takes_the_latest_values_whatever_order_mail_arrives_in(store):
     [t] = store.tickets()
     assert (t.id, t.title, t.category, t.state) == ("OPS-1", "Disk still full", "OPS", "In Progress")
     assert (t.state_at, t.first_seen, t.last_seen, t.reminders) == (at(3), at(1), at(5), 1)
-    assert t.rule == "update"
+    assert (t.tracker, t.url) == ("", "https://tracker.example.com/OPS-1")
+
+
+def github_rule(name: str, tracker: str, repo: str = r"[\w-]+") -> str:
+    """A [[rule]] for GitHub issue subjects of the repositories `repo` finds under the owner acme."""
+    return (f"[[rule]]\nname = \"{name}\"\ntracker = \"{tracker}\"\n"
+            f"subject = '^\\[(?P<owner>acme)/(?P<repo>{repo})\\] .* \\(Issue #(?P<ticket>\\d+)\\)$'\n"
+            "url = \"https://github.com/{owner}/{repo}/issues/{ticket}\"\n")
+
+
+def test_two_trackers_reading_the_same_id_give_two_tickets_in_the_digest(tmp_path):
+    cfg = make_config("[[rule]]\nname = \"desk\"\ntracker = \"desk\"\nsubject = '^Request #(?P<ticket>\\d+)$'\n"
+                      + github_rule("gh", "gh"))
+    with Store(tmp_path / "state.db", cfg.rules) as s:
+        s.record([mail("Request #12", at(1)), mail("[acme/web] Broken (Issue #12)", at(2))])
+        assert {(t.tracker, t.id, t.url) for t in s.tickets()} == {
+            ("desk", "12", None), ("gh", "12", "https://github.com/acme/web/issues/12")}
+        text = format_digest(collect(s, cfg, at(1), at(3)), UTC)
+    assert "- 12 · (no title)" in text
+    assert "- [12](<https://github.com/acme/web/issues/12>)" in text
+
+
+def test_issue_12_of_two_repos_is_one_ticket_under_one_rule_and_two_under_a_rule_per_repo(tmp_path):
+    mails = [mail("[acme/web] Broken (Issue #12)", at(1)), mail("[acme/api] Slow (Issue #12)", at(2))]
+    one = make_config(github_rule("gh", "gh")).rules
+    with Store(tmp_path / "one.db", one) as s:
+        s.record(mails)
+        assert [(t.tracker, t.id) for t in s.tickets()] == [("gh", "12")]
+    per_repo = make_config(github_rule("web", "gh-web", "web") + github_rule("api", "gh-api", "api")).rules
+    with Store(tmp_path / "per-repo.db", per_repo) as s:
+        s.record(mails)
+        assert {(t.tracker, t.url) for t in s.tickets()} == {
+            ("gh-web", "https://github.com/acme/web/issues/12"), ("gh-api", "https://github.com/acme/api/issues/12")}
 
 
 def test_a_repeated_state_keeps_when_it_was_entered(store):
@@ -57,6 +90,53 @@ def test_changed_rules_rematch_stored_mail(tmp_path, cfg):
         assert [(t.id, t.title) for t in s.tickets()] == [("INC-9", "printer on fire")]
     with Store(db, cfg.rules) as s:
         assert s.tickets() == []
+
+
+# The tables of a version 1 db that version 2 changed, as version 1 made
+# them, holding what version 1 made of an update and a reminder about OPS-1
+# read by two rules (CONFIG's) that name no tracker.
+SCHEMA_1 = """
+CREATE TABLE message (message_id TEXT PRIMARY KEY, account TEXT NOT NULL, folder TEXT NOT NULL, role TEXT NOT NULL,
+    sent_at TEXT NOT NULL, sender TEXT NOT NULL, subject TEXT NOT NULL, body_text TEXT, body_note TEXT,
+    kind TEXT NOT NULL, ticket_id TEXT, title TEXT, state TEXT, category TEXT, rule TEXT);
+CREATE INDEX message_ticket ON message (ticket_id);
+CREATE TABLE ticket (id TEXT PRIMARY KEY, rule TEXT NOT NULL, title TEXT, category TEXT, state TEXT, state_at TEXT,
+    first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, reminders INTEGER NOT NULL);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE announced (key TEXT PRIMARY KEY, at TEXT NOT NULL);
+INSERT INTO message VALUES ('<1@x>', 'work', 'Tickets', 'tickets', '2026-11-01T10:00:00.000000+00:00',
+    't@example.com', '[OPS-1] Disk full is now Open', NULL, NULL, 'update', 'OPS-1', 'Disk full', 'Open', 'OPS',
+    'update');
+INSERT INTO message VALUES ('<2@x>', 'work', 'Tickets', 'tickets', '2026-11-02T10:00:00.000000+00:00',
+    't@example.com', 'Reminder: OPS-1', NULL, NULL, 'reminder', 'OPS-1', NULL, NULL, NULL, 'reminder');
+INSERT INTO ticket VALUES ('OPS-1', 'reminder', 'Disk full', 'OPS', 'Open', '2026-11-01T10:00:00.000000+00:00',
+    '2026-11-01T10:00:00.000000+00:00', '2026-11-02T10:00:00.000000+00:00', 1);
+INSERT INTO announced VALUES ('OPS-1', '2026-11-01T10:00:00.000000+00:00');
+INSERT INTO announced VALUES ('failure:mail', '2026-11-01T10:00:00.000000+00:00');
+INSERT INTO announced VALUES ('teams:c:1', '2026-11-01T10:00:00.000000+00:00');
+PRAGMA user_version = 1;
+"""
+
+
+def test_a_version_1_db_gives_the_same_digest_and_announcements_once_upgraded(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    con = sqlite3.connect(db)
+    con.executescript(SCHEMA_1)
+    # Matched with these very rules: only the schema upgrade can make it refold.
+    con.execute("INSERT INTO meta VALUES ('rules', ?)", (cfg.rules.fingerprint,))
+    con.commit()
+    con.close()
+    with Store(tmp_path / "fresh.db", cfg.rules) as fresh:
+        fresh.record([mail("[OPS-1] Disk full is now Open", at(1), "<1@x>"), mail("Reminder: OPS-1", at(2), "<2@x>")])
+        expected = format_digest(collect(fresh, cfg, at(1), at(3)), UTC)
+    with Store(db, cfg.rules) as s:
+        [t] = s.tickets()
+        assert (t.tracker, t.id, t.state, t.reminders) == ("", "OPS-1", "Open", 1)
+        assert format_digest(collect(s, cfg, at(1), at(3)), UTC) == expected
+        assert set(s.announced([t.key, "failure:mail", "teams:c:1"])) == {t.key, "failure:mail", "teams:c:1"}
+        s.record([mail("[OPS-1] Disk full is now Closed", at(3))])
+    with Store(db, cfg.rules) as s:
+        assert [(t.id, t.state) for t in s.tickets()] == [("OPS-1", "Closed")]
 
 
 def test_db_is_owner_only_and_refuses_a_newer_schema(tmp_path, cfg):
@@ -116,13 +196,14 @@ def test_prune_removes_quiet_tickets_whole_and_their_tags(store):
     store.record([mail("[OPS-1] old", at(1)), mail("[OPS-1] old again", at(2)), mail("[OPS-2] busy", at(1)),
                   mail("[OPS-2] busy", at(20)), mail("Hi", at(1), "<hi@x>", folder="INBOX")])
     store.record_tags([Tag("<hi@x>", "me", "fyi", "s", None)], at(2))
-    store.mark_announced(["OPS-1", "OPS-2"], at(2))
+    keys = [t.key for t in store.tickets()]
+    store.mark_announced(keys, at(2))
     assert store.prune(at(10), dry_run=True) == (1, 3)
     assert len(store.tickets()) == 2
     assert store.prune(at(10)) == (1, 3)
     assert [t.id for t in store.tickets()] == ["OPS-2"]
     assert store.tags() == {}
-    assert store.announced(["OPS-1", "OPS-2"]) == {}
+    assert store.announced(keys) == {}
 
 
 def test_tags_and_announcements_round_trip(store):

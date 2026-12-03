@@ -46,8 +46,6 @@ class Digest:
     closed: list[Ticket]
     # How many open tickets are left out for having no mail within window_days.
     hidden: int
-    # The web page of each listed ticket whose rule has a url.
-    links: dict[str, str]
     # (account, folder, its unmatched mail sent at or after `since`, newest
     # first), for every `mail` folder in config order, empty ones included.
     mail: list[tuple[str, str, list[Mail]]]
@@ -81,7 +79,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
     open_ = [t for t in all_open if t.last_seen >= window_start]
     stale_before = now - timedelta(days=s.stale_days)
     closed = sorted((t for t in tickets if s.is_closed(t.state) and closed_at(t) >= since),
-                    key=lambda t: (closed_at(t), t.id))
+                    key=lambda t: (closed_at(t), t.id, t.tracker))
     mails = store.mail(since)
     convs, msgs = store.teams() if cfg.teams.enabled else ([], [])
     by_conv: dict[str, list[Message]] = {}
@@ -96,10 +94,9 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         settings=s,
         open_by_state=_by_state(open_, s.state_order),
         new=[t for t in open_ if t.first_seen >= since],
-        stale=sorted((t for t in open_ if t.last_seen <= stale_before), key=lambda t: (t.last_seen, t.id)),
+        stale=sorted((t for t in open_ if t.last_seen <= stale_before), key=lambda t: (t.last_seen, t.id, t.tracker)),
         closed=closed,
         hidden=len(all_open) - len(open_),
-        links={t.id: url for t in open_ + closed if (url := cfg.rules.url(t.rule, t.id))},
         mail=[(a, f, [m for m in mails if (m.account, m.folder) == (a, f)]) for a, f in cfg.mailboxes()],
         tags=store.tags(),
         mail_runs=store.last_runs(Source.MAIL),
@@ -216,7 +213,7 @@ def _by_state(tickets: list[Ticket], order: tuple[str, ...]) -> list[tuple[str |
     named = {o.casefold(): o for o in order}
     groups: dict[str | None, list[Ticket]] = {}
     names: dict[str | None, str | None] = {}
-    for x in sorted(tickets, key=lambda x: (x.first_seen, x.id)):
+    for x in sorted(tickets, key=lambda x: (x.first_seen, x.id, x.tracker)):
         key = x.state.casefold() if x.state is not None else None
         groups.setdefault(key, []).append(x)
         names.setdefault(key, named.get(key, x.state))
@@ -232,20 +229,20 @@ def _by_state(tickets: list[Ticket], order: tuple[str, ...]) -> list[tuple[str |
     return [(names[k], groups[k]) for k in sorted(groups, key=rank)]
 
 
-def _ticket(x: Ticket, d: Digest) -> str:
+def _ticket(x: Ticket) -> str:
     # Angle brackets: the URL may hold characters that end a plain link.
-    return f"[{md(x.id)}](<{d.links[x.id]}>)" if x.id in d.links else md(x.id)
+    return f"[{md(x.id)}](<{x.url}>)" if x.url else md(x.id)
 
 
 def _open_line(x: Ticket, d: Digest) -> str:
-    parts = [_ticket(x, d), md(x.title or "") or "(no title)", _category(x), f"open {age(d.now - x.first_seen)}"]
+    parts = [_ticket(x), md(x.title or "") or "(no title)", _category(x), f"open {age(d.now - x.first_seen)}"]
     if x.reminders:
         parts.append(f"{'⚠ ' if x.reminders >= 2 else ''}{x.reminders} reminder{'s' if x.reminders > 1 else ''}")
     return "- " + " · ".join(parts)
 
 
 def _short_line(x: Ticket, d: Digest) -> str:
-    return f"- {_ticket(x, d)} · {md(x.title or '') or '(no title)'} · {_category(x)} · " \
+    return f"- {_ticket(x)} · {md(x.title or '') or '(no title)'} · {_category(x)} · " \
            f"{md(x.state or '') or 'state unknown'}"
 
 
