@@ -23,7 +23,8 @@ from readers_digest.imap import SourceError
 from readers_digest.store import Source, Store, Ticket, default_path
 from readers_digest.teams import commands as teams_cmds
 
-# How long a sync waits for another one (the timer's, or the window's) to end.
+# How long a sync waits for another one (the timer's, or the window's) to end,
+# or for a teams-login or teams-probe, which hold its lock too.
 SYNC_WAIT_S = 10 * 60
 # How long a review waits for another one: a review sends every batch to the
 # model in turn, each up to [review] timeout_s.
@@ -128,7 +129,8 @@ def main(argv: list[str] | None = None) -> int:
                 f" --rescan would store it again")
     db = args.db or default_path()
     if args.command in ("teams-login", "teams-probe"):
-        return teams_cmds.profile_command(args.command, db, cfg.teams)
+        # Sync's Teams part opens the same browser profile, which two Chromiums cannot share.
+        return _locked("sync", SYNC_WAIT_S, lambda: teams_cmds.profile_command(args.command, db, cfg.teams))
 
     with Store(db, cfg.rules) as store:
         return _store_command(args, cfg, db, store)

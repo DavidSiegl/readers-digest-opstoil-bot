@@ -6,10 +6,11 @@ and a small com.canonical.dbusmenu for its right-click menu. Both are
 exported on the application's own session-bus connection, under its unique
 name, so nothing else has to be owned.
 
-Left click opens the window, the menu offers Open, Sync and Quit, and the
-tooltip shows model.summary(). While something new waits for the user
-the icon is the one with a dot, and the item says NeedsAttention: bars
-differ in what they do with the status, but all of them redraw the icon.
+Left click opens the window, the menu offers Open, Sync and Quit, and Log
+in to Teams while the window does, and the tooltip shows model.summary().
+While something new waits for the user the icon is the one with a dot,
+and the item says NeedsAttention: bars differ in what they do with the
+status, but all of them redraw the icon.
 The bar may render the tooltip as markup, so its text is escaped: it can
 hold a sync error, which can hold mail text.
 """
@@ -103,6 +104,8 @@ class Tray:
         self.activate = activate
         # dbusmenu ids: 0 is the root, then one per entry; a None label is a separator.
         self.menu = menu
+        # dbusmenu's layout revision: raised whenever the menu's entries change, so a bar asks for them again.
+        self.revision = 1
         # The tooltip's text, plain; escaped only when sent.
         self.tooltip = ""
         # The icon shows its attention dot: something new the reader has not seen.
@@ -134,6 +137,14 @@ class Tray:
             self.tooltip = text
             self._emit("NewToolTip")
 
+    def set_menu(self, menu: list[tuple[str | None, Callable[[], None] | None]]) -> None:
+        """Offer `menu`, of the form __init__ takes, from now on; a bar showing the old one is told to fetch it."""
+        changed = [label for label, _ in menu] != [label for label, _ in self.menu]
+        self.menu = menu
+        if changed:
+            self.revision += 1
+            self._emit("LayoutUpdated", GLib.Variant("(ui)", (self.revision, 0)), MENU_PATH)
+
     def set_attention(self, on: bool) -> None:
         """Show the icon with its dot (`on`) or without it."""
         if on != self.needs_attention:
@@ -144,9 +155,11 @@ class Tray:
     def _status(self) -> str:
         return "NeedsAttention" if self.needs_attention else "Active"
 
-    def _emit(self, signal: str, args: GLib.Variant | None = None) -> None:
+    def _emit(self, signal: str, args: GLib.Variant | None = None, path: str = ITEM_PATH) -> None:
+        # `signal` of the interface exported at `path`.
+        iface = "org.kde.StatusNotifierItem" if path == ITEM_PATH else "com.canonical.dbusmenu"
         try:
-            self.conn.emit_signal(None, ITEM_PATH, "org.kde.StatusNotifierItem", signal, args)
+            self.conn.emit_signal(None, path, iface, signal, args)
         except GLib.Error as e:
             # The bus is going away; the next bar to appear reads the properties anew.
             print(f"readers-digest: tray: cannot send {signal}: {e.message}", flush=True)
@@ -205,7 +218,7 @@ class Tray:
     def _menu_call(self, _c, _sender, _path, _iface, method: str, params: GLib.Variant,
                    inv: Gio.DBusMethodInvocation) -> None:
         if method == "GetLayout":
-            inv.return_value(GLib.Variant("(u(ia{sv}av))", (1, self._layout())))
+            inv.return_value(GLib.Variant("(u(ia{sv}av))", (self.revision, self._layout())))
         elif method == "GetGroupProperties":
             ids = params.unpack()[0]
             inv.return_value(GLib.Variant("(a(ia{sv}))", ([(i, self._props(i)) for i in ids if i in self._items()],)))

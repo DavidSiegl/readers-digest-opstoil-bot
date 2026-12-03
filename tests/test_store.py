@@ -202,7 +202,8 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The columns each schema version added, as (table, column), newest first.
-ADDED_COLUMNS = {10: (("message", "section"), ("ticket", "section")), 6: (("message", "gone"),),
+ADDED_COLUMNS = {11: (("run", "error_wants_login"),), 10: (("message", "section"), ("ticket", "section")),
+                 6: (("message", "gone"),),
                  5: (("message", "answered"), ("message", "flagged")),
                  4: (("message", "in_reply_to"), ("message", "refs"), ("message", "thread_id")),
                  3: (("message", "head"),)}
@@ -226,6 +227,18 @@ def downgrade(db, version: int) -> None:
     con.execute(f"PRAGMA user_version = {version}")
     con.commit()
     con.close()
+
+
+def test_a_version_10_db_keeps_its_failures_wanting_no_login(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    with Store(db, cfg.rules) as s:
+        s.mark_failed(Source.TEAMS, at(1), "Teams: down")
+    downgrade(db, 10)
+    with Store(db, cfg.rules) as s:
+        st = s.last_runs(Source.TEAMS)
+        assert st.failed and not st.needs_login
+        s.mark_failed(Source.TEAMS, at(2), "no Teams login yet", error_wants_login=True)
+        assert s.last_runs(Source.TEAMS).needs_login
 
 
 def test_a_version_9_db_gives_its_tickets_their_rules_sections(tmp_path):
@@ -303,9 +316,9 @@ def test_a_version_2_db_gains_heads(tmp_path, cfg):
         assert [tuple(r) for r in s.con.execute("SELECT head FROM message")] == [("hello",)]
 
 
-# The tables of a version 1 db that version 2 changed, as version 1 made
-# them, holding what version 1 made of an update and a reminder about OPS-1
-# read by two rules (CONFIG's) that name no tracker.
+# The tables of a version 1 db that later versions changed, as version 1
+# made them, holding what version 1 made of an update and a reminder about
+# OPS-1 read by two rules (CONFIG's) that name no tracker.
 SCHEMA_1 = """
 CREATE TABLE message (message_id TEXT PRIMARY KEY, account TEXT NOT NULL, folder TEXT NOT NULL, role TEXT NOT NULL,
     sent_at TEXT NOT NULL, sender TEXT NOT NULL, subject TEXT NOT NULL, body_text TEXT, body_note TEXT,
@@ -315,6 +328,7 @@ CREATE TABLE ticket (id TEXT PRIMARY KEY, rule TEXT NOT NULL, title TEXT, catego
     first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, reminders INTEGER NOT NULL);
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE announced (key TEXT PRIMARY KEY, at TEXT NOT NULL);
+CREATE TABLE run (source TEXT PRIMARY KEY, last_ok_at TEXT, last_error_at TEXT, last_error TEXT);
 INSERT INTO message VALUES ('<1@x>', 'work', 'Tickets', 'tickets', '2026-11-01T10:00:00.000000+00:00',
     't@example.com', '[OPS-1] Disk full is now Open', NULL, NULL, 'update', 'OPS-1', 'Disk full', 'Open', 'OPS',
     'update');
@@ -375,6 +389,17 @@ def test_last_runs(store):
     store.mark_ok(Source.MAIL, at(3))
     assert not store.last_runs(Source.MAIL).failed
     assert store.last_runs(Source.TEAMS).last_ok_at is None
+
+
+def test_a_failure_wants_a_login_until_a_later_attempt_says_otherwise(store):
+    assert not store.last_runs(Source.TEAMS).needs_login
+    store.mark_failed(Source.TEAMS, at(1), "Microsoft wants the password", error_wants_login=True)
+    assert store.last_runs(Source.TEAMS).needs_login
+    store.mark_failed(Source.TEAMS, at(2), "Teams: down")
+    assert not store.last_runs(Source.TEAMS).needs_login
+    store.mark_failed(Source.TEAMS, at(3), "Microsoft wants the password", error_wants_login=True)
+    store.mark_ok(Source.TEAMS, at(4))
+    assert not store.last_runs(Source.TEAMS).needs_login
 
 
 def conv(cid="c1", unread=True, read_at=None):

@@ -118,6 +118,8 @@ class Window(Adw.ApplicationWindow):
         self.stack = Adw.ViewStack()
         self.toasts = Adw.ToastOverlay()
         self.banner = Adw.Banner(use_markup=False)
+        # The banner's button shows only while View.teams_login (reload).
+        self.banner.connect("button-clicked", lambda _b: self.log_in_to_teams())
         self.footer = Gtk.Label(xalign=0, css_classes=["dim-label", "caption"], wrap=True,
                                 margin_start=12, margin_end=12, margin_top=6, margin_bottom=6)
         self.review_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
@@ -222,6 +224,10 @@ class Window(Adw.ApplicationWindow):
         self.set_title(f"{APP_NAME} · {v.title}")
         self.banner.set_title(" — ".join(v.banners))
         self.banner.set_revealed(bool(v.banners))
+        self.banner.set_button_label("Log in to Teams" if v.teams_login else None)
+        app = self.get_application()
+        if app.tray is not None:
+            app.tray.set_menu(app.tray_menu(v.teams_login))
         self.footer.set_label(v.footer)
         for page in v.pages:
             self._show_page(page)
@@ -308,18 +314,29 @@ class Window(Adw.ApplicationWindow):
 
         One command runs at a time; one asked for while another runs waits
         its turn, and runs whether those before it succeed or fail. One named
-        `what` that is running or queued already is not queued again.
+        `what` that is queued already moves to the end of the queue, so that
+        it runs after the commands asked for since (log_in_to_teams' sync
+        must follow its login); one asked for while it runs is queued to run
+        again, as what it reads may have changed since it started.
         say_last: on success, the toast shows the output's last line.
         """
-        if what == self.running or any(c.what == what for c in self.queued):
-            self.toast(f"{what} is {'running' if what == self.running else 'queued'} already")
-            return
-        self.queued.append(_Command(what, args, say_last))
+        waiting = [c for c in self.queued if c.what != what]
+        moved = len(waiting) < len(self.queued)
+        self.queued = [*waiting, _Command(what, args, say_last)]
         if self.running:
-            self.toast(f"{what} queued; it starts when {self.running} ends")
+            before = ", ".join([self.running, *(c.what for c in waiting)])
+            self.toast(f"{what} {'moved to the end of the queue' if moved else 'queued'}: it runs after {before}")
             self._busy(self.running)
             return
         self._next()
+
+    def log_in_to_teams(self) -> None:
+        """Queue teams-login, which opens Microsoft's sign-in in a browser window, then a sync (run_cli).
+
+        The sync runs even when the login fails; its banner then says why.
+        """
+        self.run_cli("teams-login", ["teams-login"])
+        self.run_cli("sync", ["sync"], say_last=True)
 
     def _next(self) -> None:
         # Start the first queued command that can start; one that cannot is
@@ -570,12 +587,18 @@ class App(Adw.Application):
         self.set_accels_for_action("win.reload", ["<Control>r", "F5"])
         conn = self.get_dbus_connection()
         if conn is not None:
-            self.tray = Tray(conn, APP_ID, APP_NAME, ICON_NAME, self.opts.icons, activate=self.activate, menu=[
-                ("Open", self.activate),
-                ("Sync", lambda: self._window().run_cli("sync", ["sync"], say_last=True)),
-                (None, None),
-                ("Quit", self.quit),
-            ])
+            self.tray = Tray(conn, APP_ID, APP_NAME, ICON_NAME, self.opts.icons, activate=self.activate,
+                             menu=self.tray_menu(teams_login=False))
+
+    def tray_menu(self, teams_login: bool) -> list[tuple[str | None, Callable[[], None] | None]]:
+        """The tray's menu, as Tray takes it; `teams_login` adds "Log in to Teams" (View.teams_login)."""
+        return [
+            ("Open", self.activate),
+            ("Sync", lambda: self._window().run_cli("sync", ["sync"], say_last=True)),
+            *([("Log in to Teams", lambda: self._window().log_in_to_teams())] if teams_login else []),
+            (None, None),
+            ("Quit", self.quit),
+        ]
 
     def do_shutdown(self) -> None:
         if self.tray is not None:

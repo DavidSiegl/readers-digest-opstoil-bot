@@ -106,12 +106,14 @@ CREATE TABLE IF NOT EXISTS cursor (
 );
 
 -- The outcome of the latest attempts to read each source (Source), for the
--- digest's footer and its banners.
+-- digest's footer and its banners. error_wants_login is 1 when the failure at
+-- last_error_at was for want of a login (LastRuns.error_wants_login).
 CREATE TABLE IF NOT EXISTS run (
-    source        TEXT PRIMARY KEY,
-    last_ok_at    TEXT,
-    last_error_at TEXT,
-    last_error    TEXT
+    source            TEXT PRIMARY KEY,
+    last_ok_at        TEXT,
+    last_error_at     TEXT,
+    last_error        TEXT,
+    error_wants_login INTEGER NOT NULL DEFAULT 0
 );
 
 -- Teams chats as the last read listed them (teams.chat.Conversation), and the
@@ -193,8 +195,9 @@ CREATE TABLE IF NOT EXISTS meta (
 # an added one needs none, since _upgrade runs SCHEMA on any older db. A change
 # to how _fold reads mail needs it raised too, since an upgrade refolds every
 # ticket: version 8 has a state spelled in another case keep its state_at.
-# Version 9 adds the snooze table, 10 the section of message and ticket.
-SCHEMA_VERSION = 10
+# Version 9 adds the snooze table, 10 the section of message and ticket, 11
+# marks a run's failure that wants a login.
+SCHEMA_VERSION = 11
 
 
 @dataclass(frozen=True)
@@ -330,11 +333,18 @@ class LastRuns:
     last_ok_at: datetime | None
     last_error_at: datetime | None
     last_error: str | None
+    # The failure at last_error_at was for want of a login, whether or not a success came after it.
+    error_wants_login: bool = False
 
     @property
     def failed(self) -> bool:
         """The latest attempt failed."""
         return self.last_error_at is not None and (self.last_ok_at is None or self.last_error_at > self.last_ok_at)
+
+    @property
+    def needs_login(self) -> bool:
+        """The latest attempt failed for want of a login: teams-login, then a sync, would mend it."""
+        return self.failed and self.error_wants_login
 
 
 class Pruned(NamedTuple):
@@ -475,6 +485,10 @@ class Store:
             self.con.execute("ALTER TABLE message ADD COLUMN section TEXT")
             if version != 1:
                 self.con.execute("ALTER TABLE ticket ADD COLUMN section TEXT")
+        if version in range(1, 11):
+            # Version 11 marks a failure that wants a login. One recorded
+            # before is not marked, until the next sync fails again.
+            self.con.execute("ALTER TABLE run ADD COLUMN error_wants_login INTEGER NOT NULL DEFAULT 0")
 
     def _current(self) -> bool:
         """The schema is this version's and the messages were matched with self.rules."""
@@ -704,9 +718,13 @@ class Store:
         """Note that reading `source` succeeded at `at`."""
         self._mark(source, "last_ok_at = ?", (_utc(at),))
 
-    def mark_failed(self, source: Source, at: datetime, error: str) -> None:
-        """Note that reading `source` failed at `at`, for the reason `error`, one line."""
-        self._mark(source, "last_error_at = ?, last_error = ?", (_utc(at), error))
+    def mark_failed(self, source: Source, at: datetime, error: str, error_wants_login: bool = False) -> None:
+        """Note that reading `source` failed at `at`, for the reason `error`, one line.
+
+        `error_wants_login` says the reason is the want of a login (LastRuns.error_wants_login).
+        """
+        self._mark(source, "last_error_at = ?, last_error = ?, error_wants_login = ?",
+                   (_utc(at), error, int(error_wants_login)))
 
     def _mark(self, source: Source, assignments: str, values: tuple) -> None:
         with self._transaction():
@@ -718,7 +736,7 @@ class Store:
         r = self.con.execute("SELECT * FROM run WHERE source = ?", (source.value,)).fetchone()
         if r is None:
             return LastRuns(None, None, None)
-        return LastRuns(_dt(r["last_ok_at"]), _dt(r["last_error_at"]), r["last_error"])
+        return LastRuns(_dt(r["last_ok_at"]), _dt(r["last_error_at"]), r["last_error"], bool(r["error_wants_login"]))
 
     def record_teams(self, convs: Iterable[Conversation], msgs: Iterable[Message]) -> int:
         """Replace the stored chat list with `convs`, and store the messages of `msgs` not stored yet, atomically.

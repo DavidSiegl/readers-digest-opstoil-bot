@@ -231,7 +231,7 @@ readers-digest show      # prints the digest and writes digest.md
 | `prune --days N` | Delete what has been quiet for N days, then shrink the db. `--dry-run` only says what would go. |
 | `gui` | Open the window with a tray icon. |
 | `check` | Test the setup, one line per check: the config loads; each account's password command, its login and its folders, with the closest names on the server for a folder that is not there; with Teams on, Playwright, Chromium and the last `teams-login`; that `[review] command` is on PATH. Reads no mail; exit 1 if a check fails. |
-| `teams-login` | Log in to Teams once, in the tool's own browser profile. |
+| `teams-login` | Log in to Teams once, in the tool's own browser profile. Waits for a sync that is running, which uses the profile too. |
 | `teams-probe` | Record the shape of Teams' chat calls and the client's HTTP writes, without content, into `teams-probe.json` (see [Teams](#teams)). |
 
 `readers-digest --help` and `readers-digest COMMAND --help` list every option.
@@ -283,7 +283,8 @@ opens, and you log in the way Microsoft asks. The session stays in a
 Chromium profile next to the state db, used for nothing else. Later syncs
 reuse it headless and read your unread chats (not channels). When
 Microsoft wants the password again, sync says so, and you run
-`teams-login` again.
+`teams-login` again, or press Log in to Teams on the window's banner or in
+the tray icon's menu, which runs it and then a sync.
 
 This reads the Teams web app's own calls, which Microsoft does not document
 and may change. `readers-digest teams-probe` records their shape, without

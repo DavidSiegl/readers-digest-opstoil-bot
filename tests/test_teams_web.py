@@ -8,9 +8,11 @@ import types
 from contextlib import contextmanager
 
 import pytest
+from conftest import at
 
 import readers_digest.teams
 from readers_digest.config import TeamsSettings
+from readers_digest.store import Source
 from readers_digest.teams import commands
 
 CHATS = "https://teams.microsoft.com/api/chatsvc/emea/v1/users/ME/conversations/48:notifications/messages"
@@ -40,6 +42,30 @@ def web(monkeypatch):
         sys.modules["readers_digest.teams.web"] = module
     if attr is not None:
         readers_digest.teams.web = attr
+
+
+def failing_sync(web, store, tmp_path, monkeypatch, login, error=None) -> bool:
+    """Run commands.sync with Teams last logged in at `login` and a read that raises `error`; does the failure
+    it records want a login?"""
+    def read(db, settings, known):
+        raise error
+
+    monkeypatch.setattr(web, "last_login", lambda db: login)
+    monkeypatch.setattr(web, "read", read)
+    assert commands.sync(store, tmp_path / "state.db", TeamsSettings()) != 0
+    st = store.last_runs(Source.TEAMS)
+    assert st.failed
+    return st.needs_login
+
+
+def test_sync_marks_a_failure_for_want_of_a_login_as_wanting_one(web, store, tmp_path, monkeypatch):
+    assert failing_sync(web, store, tmp_path, monkeypatch, None)
+    assert failing_sync(web, store, tmp_path, monkeypatch, at(1), web.NotLoggedIn("Microsoft wants the password"))
+
+
+def test_sync_marks_any_other_failure_as_wanting_no_login(web, store, tmp_path, monkeypatch):
+    assert not failing_sync(web, store, tmp_path, monkeypatch, at(1), web.TeamsError("Teams did not load"))
+    assert not failing_sync(web, store, tmp_path, monkeypatch, at(1), OSError("profile locked"))
 
 
 class Context:
