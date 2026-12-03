@@ -245,10 +245,10 @@ def match(cfg: Config, subject: str, sender: str) -> int:
     if m is None:
         print("no rule matches: in a tickets folder this mail counts as unparsed, in a mail folder it is new mail")
         return EXIT_FAILED
-    print(f"rule:     {m.rule}\nkind:     {m.kind}\nticket:   {m.ticket}\ntitle:    {m.title}\n"
-          f"state:    {m.state}\ncategory: {m.category}")
-    if url := cfg.rules.url(m.rule, m.ticket):
-        print(f"url:      {url}")
+    print(f"rule:     {m.rule}\ntracker:  {m.tracker or '(none)'}\nkind:     {m.kind}\nticket:   {m.ticket}\n"
+          f"title:    {m.title}\nstate:    {m.state}\ncategory: {m.category}")
+    if m.url:
+        print(f"url:      {m.url}")
     return EXIT_OK
 
 

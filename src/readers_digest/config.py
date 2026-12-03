@@ -233,10 +233,8 @@ def _rule(t: "_Table") -> Rule:
     subject = t.regex("subject")
     if subject is None:
         raise ConfigError(f"{t.where}subject: missing")
-    url = t.opt_string("url")
-    if url is not None and "{ticket}" not in url:
-        raise ConfigError(f"{t.where}url: must contain {{ticket}}")
-    r = Rule(name, subject, t.regex("sender"), kind, t.opt_string("state"), t.opt_string("category"), url)
+    r = Rule(name, subject, t.regex("sender"), kind, t.opt_string("state"), t.opt_string("category"),
+             t.opt_string("url"), t.opt_string("tracker") or "")
     t.done()
     return r
 

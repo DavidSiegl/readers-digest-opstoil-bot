@@ -73,13 +73,13 @@ def test_tickets_closed_since_are_listed_and_older_closed_ones_are_not(store, cf
     d = collect(store, cfg, at(2), at(4))
     assert ids(d.closed) == ["OPS-2"]
     assert ids(t for _, ts in d.open_by_state for t in ts) == ["OPS-3"]
-    assert "OPS-2" in d.links and "OPS-1" not in d.links
+    assert d.closed[0].url == "https://tracker.example.com/OPS-2"
 
 
 def test_links_come_from_the_url_template_of_the_rule_that_read_the_ticket(store, cfg):
     store.record([mail("[OPS-1] has a page", at(1)), mail("Reminder: OPS-2", at(1))])
     d = collect(store, cfg, at(1), at(2))
-    assert d.links == {"OPS-1": "https://tracker.example.com/OPS-1"}
+    assert {t.id: t.url for t in d.new} == {"OPS-1": "https://tracker.example.com/OPS-1", "OPS-2": None}
     text = format_digest(d, UTC)
     assert "- [OPS-1](<https://tracker.example.com/OPS-1>)" in text
     assert "- OPS-2 · (no title) · unknown category · open 1d · 1 reminder" in text

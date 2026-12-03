@@ -27,7 +27,7 @@ from readers_digest.teams.chat import Conversation, Message
 
 SCHEMA = """
 -- Every mail a sync read, once, by Message-ID: a mail in two folders is kept
--- as the first one read. kind to rule are what the rules made of the subject
+-- as the first one read. kind to url are what the rules made of the subject
 -- (rules.Match), all NULL but kind when no rule matched. body_text is NULL
 -- when the text was not fetched or has expired; body_note then says why,
 -- unless the mail is in a tickets folder, whose text is never fetched.
@@ -46,23 +46,26 @@ CREATE TABLE IF NOT EXISTS message (
     title      TEXT,
     state      TEXT,
     category   TEXT,
-    rule       TEXT
+    rule       TEXT,
+    tracker    TEXT,
+    url        TEXT
 );
-CREATE INDEX IF NOT EXISTS message_ticket ON message (ticket_id);
+CREATE INDEX IF NOT EXISTS message_tracker_ticket ON message (tracker, ticket_id);
 CREATE INDEX IF NOT EXISTS message_sent_at ON message (sent_at);
 
--- One row per ticket, folded from its messages (_fold). rule is the rule that
--- read its newest mail, for the ticket's link.
+-- One row per ticket, folded from its messages (_fold): see Ticket.
 CREATE TABLE IF NOT EXISTS ticket (
-    id         TEXT PRIMARY KEY,
-    rule       TEXT NOT NULL,
+    tracker    TEXT NOT NULL,
+    id         TEXT NOT NULL,
+    url        TEXT,
     title      TEXT,
     category   TEXT,
     state      TEXT,
     state_at   TEXT,
     first_seen TEXT NOT NULL,
     last_seen  TEXT NOT NULL,
-    reminders  INTEGER NOT NULL
+    reminders  INTEGER NOT NULL,
+    PRIMARY KEY (tracker, id)
 );
 
 -- How far each folder has been read: the highest UID seen, valid while the
@@ -108,8 +111,8 @@ CREATE TABLE IF NOT EXISTS teams_message (
     PRIMARY KEY (conversation_id, id)
 );
 
--- What the notifier has announced, so each thing is announced once: a ticket
--- id, or a source's failure key for its current outage (notify.decide).
+-- What the notifier has announced, so each thing is announced once: a
+-- Ticket.key, or a source's failure key for its current outage (notify.decide).
 CREATE TABLE IF NOT EXISTS announced (
     key TEXT PRIMARY KEY,
     at  TEXT NOT NULL
@@ -141,7 +144,7 @@ CREATE TABLE IF NOT EXISTS meta (
 # and unchanged rules runs none of SCHEMA. A change to a table that exists
 # also needs a step in _upgrade that takes an older db's rows there; an added
 # one needs none, since _upgrade runs SCHEMA on any older db.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -174,9 +177,12 @@ class Cursor:
 class Ticket:
     """One ticket as folded from all its mail (the module docstring says how)."""
 
+    # The ticket system (rules.Match.tracker); with `id`, what identifies the ticket.
+    tracker: str
+    # The id as the ticket system shows it, unique only within `tracker`.
     id: str
-    # The rule that read its newest mail (Rules.url).
-    rule: str
+    # Its web page, as the rule that read its newest mail made it; None when that rule has no url.
+    url: str | None
     title: str | None
     category: str | None
     # None while no mail about it has named a state.
@@ -187,6 +193,12 @@ class Ticket:
     last_seen: datetime
     # Reminders since it entered its state, or since it was first seen if it has none.
     reminders: int
+
+    @property
+    def key(self) -> str:
+        """Names the ticket among every ticket and every other kind of entry, as the notifier and the window key it."""
+        # _TICKET_KEYS spells it the same in SQL.
+        return f"ticket:{self.tracker}:{self.id}"
 
 
 @dataclass(frozen=True)
@@ -237,6 +249,8 @@ _STILL_UNREAD = ("EXISTS (SELECT 1 FROM teams_conversation c WHERE c.id = teams_
                  " AND c.unread = 1 AND (c.read_at IS NULL OR teams_message.sent_at > c.read_at))")
 # The review key of every stored Teams message (teams.chat.review_key, which this must spell the same).
 _REVIEW_KEYS = "SELECT 'teams:' || conversation_id || ':' || id FROM teams_message"
+# The Ticket.key of every ticket row satisfying `{where}`, which this must spell the same.
+_TICKET_KEYS = "SELECT 'ticket:' || tracker || ':' || id FROM ticket WHERE {where}"
 
 
 def default_path() -> Path:
@@ -302,11 +316,24 @@ class Store:
                 e = sqlite3.DatabaseError(f"schema version {version} is newer than this version's {SCHEMA_VERSION}")
                 e.add_note("a newer readers-digest wrote it; upgrade, or pass another --db")
                 raise e
+            if version == 1:
+                # Version 2 keys a ticket by its tracker too. The ticket rows
+                # are rebuilt by the re-match below, so they need no moving.
+                # Version 1 announced a ticket by its bare id; its Ticket.key
+                # now is that of the tracker rules share when they name none
+                # (Rule.tracker), so a config without trackers announces
+                # nothing twice.
+                self.con.execute("UPDATE announced SET key = 'ticket::' || key"
+                                 " WHERE key NOT LIKE 'failure:%' AND key NOT LIKE 'teams:%'")
+                self.con.execute("ALTER TABLE message ADD COLUMN tracker TEXT")
+                self.con.execute("ALTER TABLE message ADD COLUMN url TEXT")
+                self.con.execute("DROP INDEX message_ticket")
+                self.con.execute("DROP TABLE ticket")
             for statement in _statements(SCHEMA):
                 self.con.execute(statement)
             self.con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             stored = self.con.execute("SELECT value FROM meta WHERE key = 'rules'").fetchone()
-            if stored is None or stored[0] != self.rules.fingerprint:
+            if version < SCHEMA_VERSION or stored is None or stored[0] != self.rules.fingerprint:
                 self._rematch()
 
     def _current(self) -> bool:
@@ -321,13 +348,13 @@ class Store:
         rows = self.con.execute("SELECT message_id, role, sender, subject FROM message").fetchall()
         for r in rows:
             self.con.execute(
-                "UPDATE message SET kind = ?, ticket_id = ?, title = ?, state = ?, category = ?, rule = ?"
-                " WHERE message_id = ?",
+                "UPDATE message SET kind = ?, ticket_id = ?, title = ?, state = ?, category = ?, rule = ?,"
+                " tracker = ?, url = ? WHERE message_id = ?",
                 (*_matched(self.rules, r["role"], r["sender"], r["subject"]), r["message_id"]),
             )
         self.con.execute("DELETE FROM ticket")
-        ids = self.con.execute("SELECT DISTINCT ticket_id FROM message WHERE ticket_id IS NOT NULL")
-        _refold(self.con, {r[0] for r in ids})
+        keys = self.con.execute("SELECT DISTINCT tracker, ticket_id FROM message WHERE ticket_id IS NOT NULL")
+        _refold(self.con, {(r[0], r[1]) for r in keys})
         self.con.execute("INSERT INTO meta (key, value) VALUES ('rules', ?)"
                          " ON CONFLICT (key) DO UPDATE SET value = excluded.value", (self.rules.fingerprint,))
 
@@ -345,15 +372,15 @@ class Store:
                 matched = _matched(self.rules, m.role, m.sender, m.subject)
                 c = self.con.execute(
                     "INSERT INTO message (message_id, account, folder, role, sent_at, sender, subject, body_text,"
-                    " body_note, kind, ticket_id, title, state, category, rule)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (message_id) DO NOTHING",
+                    " body_note, kind, ticket_id, title, state, category, rule, tracker, url)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (message_id) DO NOTHING",
                     (m.message_id, m.account, m.folder, m.role, _utc(m.sent_at), m.sender, m.subject,
                      m.body_text, m.body_note, *matched),
                 )
                 if c.rowcount:
                     new += 1
-                    if matched[1] is not None:
-                        touched.add(matched[1])
+                    if matched.ticket_id is not None:
+                        touched.add((matched.tracker, matched.ticket_id))
             _refold(self.con, touched)
             if cursor is not None:
                 self.con.execute(
@@ -372,9 +399,9 @@ class Store:
     def tickets(self) -> list[Ticket]:
         """Every ticket, oldest first."""
         return [
-            Ticket(r["id"], r["rule"], r["title"], r["category"], r["state"], _dt(r["state_at"]),
+            Ticket(r["tracker"], r["id"], r["url"], r["title"], r["category"], r["state"], _dt(r["state_at"]),
                    _dt(r["first_seen"]), _dt(r["last_seen"]), r["reminders"])
-            for r in self.con.execute("SELECT * FROM ticket ORDER BY first_seen, id")
+            for r in self.con.execute("SELECT * FROM ticket ORDER BY first_seen, id, tracker")
         ]
 
     def mail(self, since: datetime) -> list[Mail]:
@@ -520,10 +547,11 @@ class Store:
         cut = _utc(before)
         self.con.execute("BEGIN IMMEDIATE")
         try:
-            quiet = "(SELECT id FROM ticket WHERE last_seen < :cut)"
-            self.con.execute(f"DELETE FROM announced WHERE key IN {quiet} OR at < :cut", {"cut": cut})
+            quiet = _TICKET_KEYS.format(where="last_seen < :cut")
+            self.con.execute(f"DELETE FROM announced WHERE key IN ({quiet}) OR at < :cut", {"cut": cut})
             messages = self.con.execute(
-                f"DELETE FROM message WHERE ticket_id IN {quiet} OR (ticket_id IS NULL AND sent_at < :cut)",
+                "DELETE FROM message WHERE (tracker, ticket_id) IN"
+                " (SELECT tracker, id FROM ticket WHERE last_seen < :cut) OR (ticket_id IS NULL AND sent_at < :cut)",
                 {"cut": cut}).rowcount
             tickets = self.con.execute("DELETE FROM ticket WHERE last_seen < ?", (cut,)).rowcount
             messages += self.con.execute(f"DELETE FROM teams_message WHERE sent_at < ? AND NOT {_STILL_UNREAD}",
@@ -553,28 +581,41 @@ class Store:
         self.con.execute("COMMIT")
 
 
-def _matched(rules: Rules, role: str, sender: str, subject: str) -> tuple:
-    """The (kind, ticket_id, title, state, category, rule) columns of a message."""
+class _Matched(NamedTuple):
+    """A message's columns that hold what the rules made of it, in the order the INSERT and UPDATE list them."""
+
+    kind: str
+    ticket_id: str | None
+    title: str | None
+    state: str | None
+    category: str | None
+    rule: str | None
+    tracker: str | None
+    url: str | None
+
+
+def _matched(rules: Rules, role: str, sender: str, subject: str) -> _Matched:
+    """What `rules` make of a message, as its columns."""
     m: Match | None = rules.match(subject, sender)
     if m is None:
         kind = Kind.MAIL if role == "mail" else Kind.UNPARSED
-        return (kind.value, None, None, None, None, None)
-    return (m.kind.value, m.ticket, m.title, m.state, m.category, m.rule)
+        return _Matched(kind.value, None, None, None, None, None, None, None)
+    return _Matched(m.kind.value, m.ticket, m.title, m.state, m.category, m.rule, m.tracker, m.url)
 
 
-def _refold(con: sqlite3.Connection, ticket_ids: set[str]) -> None:
-    """Recompute the ticket row of each of `ticket_ids` from its stored messages."""
-    for tid in sorted(ticket_ids):
+def _refold(con: sqlite3.Connection, keys: set[tuple[str, str]]) -> None:
+    """Recompute the ticket row of each (tracker, id) of `keys` from its stored messages."""
+    for tracker, tid in sorted(keys):
         history = con.execute(
-            "SELECT * FROM message WHERE ticket_id = ? ORDER BY sent_at, message_id", (tid,)
+            "SELECT * FROM message WHERE tracker = ? AND ticket_id = ? ORDER BY sent_at, message_id", (tracker, tid)
         ).fetchall()
         if not history:
-            con.execute("DELETE FROM ticket WHERE id = ?", (tid,))
+            con.execute("DELETE FROM ticket WHERE tracker = ? AND id = ?", (tracker, tid))
             continue
         con.execute(
-            "INSERT OR REPLACE INTO ticket (id, rule, title, category, state, state_at, first_seen, last_seen,"
-            " reminders) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            _fold(tid, history),
+            "INSERT OR REPLACE INTO ticket (tracker, id, url, title, category, state, state_at, first_seen,"
+            " last_seen, reminders) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (tracker, *_fold(tid, history)),
         )
 
 
@@ -594,7 +635,7 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
         elif r["state"] is not None and r["state"] != state:
             state, state_at, reminders = r["state"], r["sent_at"], 0
     first, last = history[0], history[-1]
-    return (tid, last["rule"], title, category, state, state_at, first["sent_at"], last["sent_at"], reminders)
+    return (tid, last["url"], title, category, state, state_at, first["sent_at"], last["sent_at"], reminders)
 
 
 def _mail(r: sqlite3.Row) -> Mail:

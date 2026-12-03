@@ -39,7 +39,7 @@ class Row:
     link: str | None = None
     # The reply the review drafted, which the row's copy button puts on the clipboard.
     draft: str | None = None
-    # Names the row across reloads, so the window can keep it open: a ticket id, a Message-ID, a review key.
+    # Names the row across reloads, so the window can keep it open: a Ticket.key, a Message-ID, a review key.
     key: str = ""
     warn: bool = False
 
@@ -115,8 +115,8 @@ def summary(v: View) -> str:
 
 def _actions(d: Digest) -> frozenset[str]:
     """New tickets, each new reminder, mail tagged for the reader, unread Teams messages, and failed reads."""
-    out = {f"ticket {x.id}" for x in d.new}
-    out.update(f"reminders {x.id} {x.reminders}" for _, xs in d.open_by_state for x in xs if x.reminders)
+    out = {x.key for x in d.new}
+    out.update(f"reminders {x.key} {x.reminders}" for _, xs in d.open_by_state for x in xs if x.reminders)
     out.update(f"mail {m.message_id}" for _, _, ms in d.mail for m in ms if mail_group(d.tags.get(m.message_id)) == 0)
     if d.teams_enabled:
         out.update(f"teams {review_key(u)}" for u in d.teams_unread)
@@ -140,8 +140,8 @@ def _banners(d: Digest, t) -> tuple[str, ...]:
 
 
 def _tickets(d: Digest, t) -> Page:
-    new = {x.id for x in d.new}
-    stale = {x.id for x in d.stale}
+    new = {x.key for x in d.new}
+    stale = {x.key for x in d.stale}
     groups = [Group(f"New since {t(d.since)}", tuple(_open_row(x, d, new, stale) for x in d.new))]
     groups += [Group(clean(state) if state else "State unknown", tuple(_open_row(x, d, new, stale) for x in xs))
                for state, xs in d.open_by_state]
@@ -162,18 +162,18 @@ def _category(x: Ticket) -> str:
 
 def _open_row(x: Ticket, d: Digest, new: set[str], stale: set[str]) -> Row:
     badges = []
-    if x.id in new:
+    if x.key in new:
         badges.append(Badge("new"))
     if x.reminders:
         badges.append(Badge(f"{x.reminders} reminder{'s' if x.reminders > 1 else ''}", warn=x.reminders >= 2))
-    if x.id in stale:
+    if x.key in stale:
         badges.append(Badge(f"no mail for {age(d.now - x.last_seen)}"))
     sub = [clean(x.state or "") or "state unknown", _category(x), f"open {age(d.now - x.first_seen)}"]
-    return Row(_title(x), " · ".join(sub), tuple(badges), link=d.links.get(x.id), key=x.id, warn=x.reminders >= 2)
+    return Row(_title(x), " · ".join(sub), tuple(badges), link=x.url, key=x.key, warn=x.reminders >= 2)
 
 
 def _closed_row(x: Ticket, d: Digest) -> Row:
-    return Row(_title(x), f"{clean(x.state or '')} · {_category(x)}", link=d.links.get(x.id), key=x.id)
+    return Row(_title(x), f"{clean(x.state or '')} · {_category(x)}", link=x.url, key=x.key)
 
 
 def _mail(d: Digest, t) -> Page:
