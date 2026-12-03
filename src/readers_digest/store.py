@@ -106,14 +106,14 @@ CREATE TABLE IF NOT EXISTS cursor (
 );
 
 -- The outcome of the latest attempts to read each source (Source), for the
--- digest's footer and its banners. needs_login is 1 when the failure at
--- last_error_at was for want of a login (LastRuns.needs_login).
+-- digest's footer and its banners. error_wants_login is 1 when the failure at
+-- last_error_at was for want of a login (LastRuns.error_wants_login).
 CREATE TABLE IF NOT EXISTS run (
-    source        TEXT PRIMARY KEY,
-    last_ok_at    TEXT,
-    last_error_at TEXT,
-    last_error    TEXT,
-    needs_login   INTEGER NOT NULL DEFAULT 0
+    source            TEXT PRIMARY KEY,
+    last_ok_at        TEXT,
+    last_error_at     TEXT,
+    last_error        TEXT,
+    error_wants_login INTEGER NOT NULL DEFAULT 0
 );
 
 -- Teams chats as the last read listed them (teams.chat.Conversation), and the
@@ -488,7 +488,7 @@ class Store:
         if version in range(1, 11):
             # Version 11 marks a failure that wants a login. One recorded
             # before is not marked, until the next sync fails again.
-            self.con.execute("ALTER TABLE run ADD COLUMN needs_login INTEGER NOT NULL DEFAULT 0")
+            self.con.execute("ALTER TABLE run ADD COLUMN error_wants_login INTEGER NOT NULL DEFAULT 0")
 
     def _current(self) -> bool:
         """The schema is this version's and the messages were matched with self.rules."""
@@ -718,12 +718,13 @@ class Store:
         """Note that reading `source` succeeded at `at`."""
         self._mark(source, "last_ok_at = ?", (_utc(at),))
 
-    def mark_failed(self, source: Source, at: datetime, error: str, needs_login: bool = False) -> None:
+    def mark_failed(self, source: Source, at: datetime, error: str, error_wants_login: bool = False) -> None:
         """Note that reading `source` failed at `at`, for the reason `error`, one line.
 
-        `needs_login` says the reason is the want of a login (LastRuns.needs_login).
+        `error_wants_login` says the reason is the want of a login (LastRuns.error_wants_login).
         """
-        self._mark(source, "last_error_at = ?, last_error = ?, needs_login = ?", (_utc(at), error, int(needs_login)))
+        self._mark(source, "last_error_at = ?, last_error = ?, error_wants_login = ?",
+                   (_utc(at), error, int(error_wants_login)))
 
     def _mark(self, source: Source, assignments: str, values: tuple) -> None:
         with self._transaction():
@@ -735,7 +736,7 @@ class Store:
         r = self.con.execute("SELECT * FROM run WHERE source = ?", (source.value,)).fetchone()
         if r is None:
             return LastRuns(None, None, None)
-        return LastRuns(_dt(r["last_ok_at"]), _dt(r["last_error_at"]), r["last_error"], bool(r["needs_login"]))
+        return LastRuns(_dt(r["last_ok_at"]), _dt(r["last_error_at"]), r["last_error"], bool(r["error_wants_login"]))
 
     def record_teams(self, convs: Iterable[Conversation], msgs: Iterable[Message]) -> int:
         """Replace the stored chat list with `convs`, and store the messages of `msgs` not stored yet, atomically.

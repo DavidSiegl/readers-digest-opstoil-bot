@@ -202,7 +202,7 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The columns each schema version added, as (table, column), newest first.
-ADDED_COLUMNS = {11: (("run", "needs_login"),), 10: (("message", "section"), ("ticket", "section")),
+ADDED_COLUMNS = {11: (("run", "error_wants_login"),), 10: (("message", "section"), ("ticket", "section")),
                  6: (("message", "gone"),),
                  5: (("message", "answered"), ("message", "flagged")),
                  4: (("message", "in_reply_to"), ("message", "refs"), ("message", "thread_id")),
@@ -237,7 +237,7 @@ def test_a_version_10_db_keeps_its_failures_wanting_no_login(tmp_path, cfg):
     with Store(db, cfg.rules) as s:
         st = s.last_runs(Source.TEAMS)
         assert st.failed and not st.needs_login
-        s.mark_failed(Source.TEAMS, at(2), "no Teams login yet", needs_login=True)
+        s.mark_failed(Source.TEAMS, at(2), "no Teams login yet", error_wants_login=True)
         assert s.last_runs(Source.TEAMS).needs_login
 
 
@@ -393,11 +393,11 @@ def test_last_runs(store):
 
 def test_a_failure_wants_a_login_until_a_later_attempt_says_otherwise(store):
     assert not store.last_runs(Source.TEAMS).needs_login
-    store.mark_failed(Source.TEAMS, at(1), "Microsoft wants the password", needs_login=True)
+    store.mark_failed(Source.TEAMS, at(1), "Microsoft wants the password", error_wants_login=True)
     assert store.last_runs(Source.TEAMS).needs_login
     store.mark_failed(Source.TEAMS, at(2), "Teams: down")
     assert not store.last_runs(Source.TEAMS).needs_login
-    store.mark_failed(Source.TEAMS, at(3), "Microsoft wants the password", needs_login=True)
+    store.mark_failed(Source.TEAMS, at(3), "Microsoft wants the password", error_wants_login=True)
     store.mark_ok(Source.TEAMS, at(4))
     assert not store.last_runs(Source.TEAMS).needs_login
 
