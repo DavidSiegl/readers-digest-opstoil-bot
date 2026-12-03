@@ -223,8 +223,16 @@ def test_snoozed_tickets_are_listed_only_in_a_folded_snoozed_group_offering_unsn
     assert snoozed.folded and all(not g.rows for g in groups.values())
     assert [(r.key, r.ticket, r.snoozed, r.badges) for r in snoozed.rows] == [
         ("ticket::T-1", ":T-1", True, (model.Badge("for good"),)),
-        ("ticket::T-2", ":T-2", True, (model.Badge("until 27.11. 00:00"),))]
+        ("ticket::T-2", ":T-2", True, (model.Badge("until 27.11."),))]
     assert v.footer.endswith(" · 2 snoozed")
+
+
+def test_a_snoozed_rows_date_names_its_year_when_it_is_not_this_years(store):
+    store.record([_mail("<1@x>", "[T-1] Disk full is Open", NOW - timedelta(hours=3))])
+    [one] = store.tickets()
+    store.snooze(one, datetime(2027, 1, 15, tzinfo=UTC))
+    [snoozed] = [g for g in _page(_view(store), "tickets").groups if g.title == "Snoozed"]
+    assert snoozed.rows[0].badges == (model.Badge("until 15.01.2027"),)
 
 
 def test_open_rows_offer_snooze_and_closed_rows_do_not(store):
@@ -244,9 +252,16 @@ def test_snooze_choices_are_tomorrow_next_monday_and_for_good_at_local_midnight(
         ("For good", None))
     monday = datetime(2026, 11, 30, 9, tzinfo=tz)
     assert model.snooze_choices(monday, tz)[1] == ("Until next Monday", datetime(2026, 12, 7, tzinfo=tz))
+    # On a Sunday tomorrow is a Monday: next Monday is the one after it.
+    sunday = datetime(2026, 11, 29, 9, tzinfo=tz)
+    assert model.snooze_choices(sunday, tz)[:2] == (("Until tomorrow", datetime(2026, 11, 30, tzinfo=tz)),
+                                                    ("Until next Monday", datetime(2026, 12, 7, tzinfo=tz)))
 
 
-def test_snooze_args_name_the_ticket_and_the_date_or_for_good():
-    until = datetime(2026, 11, 26, tzinfo=timezone(timedelta(hours=1)))
-    assert model.snooze_args(":T-1", until) == ["snooze", ":T-1", "--until", "2026-11-26T00:00:00+01:00"]
-    assert model.snooze_args("hr:12", None) == ["snooze", "hr:12", "--for-good"]
+def test_snooze_commands_name_the_ticket_as_the_cli_does_and_the_snooze_chosen():
+    tz = timezone(timedelta(hours=1))
+    until = datetime(2026, 11, 26, tzinfo=tz)
+    assert model.snooze_command(":T-1", until, tz) == (
+        "snooze T-1 until 26.11.2026", ["snooze", ":T-1", "--until", "2026-11-26T00:00:00+01:00"])
+    assert model.snooze_command("hr:12", None, tz) == ("snooze hr:12 for good", ["snooze", "hr:12", "--for-good"])
+    assert model.unsnooze_command(":T-1") == ("unsnooze T-1", ["unsnooze", ":T-1"])

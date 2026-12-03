@@ -16,7 +16,7 @@ import sys
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from importlib.resources import as_file, files
 from pathlib import Path
@@ -370,11 +370,11 @@ class Window(Adw.ApplicationWindow):
 
     def snooze(self, ticket: str, until: datetime | None) -> None:
         """Snooze Row.ticket `ticket` until `until`, None for good, by running readers-digest snooze (run_cli)."""
-        self.run_cli(f"snooze {ticket}", model.snooze_args(ticket, until), say_last=True)
+        self.run_cli(*model.snooze_command(ticket, until), say_last=True)
 
     def unsnooze(self, ticket: str) -> None:
         """End the snooze of Row.ticket `ticket` by running readers-digest unsnooze (run_cli)."""
-        self.run_cli(f"unsnooze {ticket}", ["unsnooze", ticket], say_last=True)
+        self.run_cli(*model.unsnooze_command(ticket), say_last=True)
 
     def copy(self, text: str, what: str) -> None:
         """Put `text` on the clipboard and toast "copied <what>"."""
@@ -474,7 +474,7 @@ def _row(r: model.Row, win: Window, key: str) -> Gtk.Widget:
     if r.link:
         add(_button("adw-external-link-symbolic", "Open", partial(win.open_link, r.link)))
     if r.ticket is not None and r.snoozed:
-        add(_button("alarm-symbolic", "Unsnooze: list it again", partial(win.unsnooze, r.ticket)))
+        add(_button("edit-undo-symbolic", "Unsnooze: list it again", partial(win.unsnooze, r.ticket)))
     elif r.ticket is not None:
         add(_snooze_button(r.ticket, win))
     return row
@@ -487,11 +487,18 @@ def _button(icon: str, tooltip: str, clicked: Callable[[], None]) -> Gtk.Button:
     return btn
 
 
+def _choice(label: str, clicked: Callable[[], None]) -> Gtk.Button:
+    """A flat button labelled `label` in a popover, calling `clicked()` when pressed."""
+    btn = Gtk.Button(label=label, css_classes=["flat"])
+    btn.connect("clicked", lambda _b: clicked())
+    return btn
+
+
 def _snooze_button(ticket: str, win: Window) -> Gtk.MenuButton:
     """A button whose popover snoozes Row.ticket `ticket`: model.snooze_choices, or until a day picked on a calendar.
 
-    The choices are made each time it opens, so a window left open overnight
-    still offers the right tomorrow.
+    A choice's day is worked out when it is pressed, so a popover left open
+    past midnight still snoozes until the right tomorrow.
     """
     popover = Gtk.Popover()
     button = Gtk.MenuButton(icon_name="alarm-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
@@ -502,20 +509,29 @@ def _snooze_button(ticket: str, win: Window) -> Gtk.MenuButton:
         popover.popdown()
         win.snooze(ticket, until)
 
+    def choose(i: int) -> None:
+        snooze(model.snooze_choices(datetime.now().astimezone())[i][1])
+
     def fill(_button: Gtk.MenuButton) -> None:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6, margin_bottom=6,
                       margin_start=6, margin_end=6)
-        for label, until in model.snooze_choices(datetime.now().astimezone()):
-            choice = Gtk.Button(label=label, css_classes=["flat"])
-            choice.connect("clicked", lambda _b, u=until: snooze(u))
-            box.append(choice)
+        for i, (label, _until) in enumerate(model.snooze_choices(datetime.now().astimezone())):
+            box.append(_choice(label, partial(choose, i)))
+        # Rebuilt on each open, so it starts on the day after the one it opens on.
         calendar = Gtk.Calendar()
+        tomorrow = date.today() + timedelta(days=1)
+        calendar.select_day(GLib.DateTime.new_local(tomorrow.year, tomorrow.month, tomorrow.day, 0, 0, 0))
         box.append(calendar)
         picked = Gtk.Button(label="Until the day picked")
 
         def on_picked(_b) -> None:
             d = calendar.get_date()
-            snooze(midnight(date(d.get_year(), d.get_month(), d.get_day_of_month())))
+            day = date(d.get_year(), d.get_month(), d.get_day_of_month())
+            # The command refuses a snooze that has ended already.
+            if day <= date.today():
+                win.toast("Pick a day after today")
+                return
+            snooze(midnight(day))
 
         picked.connect("clicked", on_picked)
         box.append(picked)

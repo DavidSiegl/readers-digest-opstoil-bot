@@ -106,10 +106,11 @@ class Digest:
     stale: list[Ticket]
     # Closed at or after `since`, by when.
     closed: list[Ticket]
-    # How many open tickets are left out for having no mail within their category's window_days.
+    # How many open tickets are left out for having no mail within their category's window_days, snoozed or not.
     hidden: int
-    # Open tickets left out of every list above because their snooze is in
-    # force (store.Snooze.holds), each with it; oldest first. Not counted in `hidden`.
+    # Open tickets with mail within their category's window_days, left out
+    # of every list above because their snooze is in force
+    # (store.Snooze.holds), each with it; oldest first.
     snoozed: list[tuple[Ticket, Snooze]]
     # (account, folder, the threads of its unmatched mail sent at or after
     # `since`, as threads() orders them), for every `mail` folder in config
@@ -145,10 +146,10 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
     tickets = [t for t in store.tickets() if not focus_only or in_focus(t, s)]
     snoozes = store.snoozes()
     unclosed = [t for t in tickets if not s.is_closed(t.state)]
-    snoozed = [(t, snoozes[t.key]) for t in unclosed if t.key in snoozes and snoozes[t.key].holds(t, now)]
+    in_window = [t for t in unclosed if now - t.last_seen <= timedelta(days=s.window_days.of(t.category))]
+    snoozed = [(t, snoozes[t.key]) for t in in_window if t.key in snoozes and snoozes[t.key].holds(t, now)]
     snoozed_keys = {t.key for t, _ in snoozed}
-    all_open = [t for t in unclosed if t.key not in snoozed_keys]
-    open_ = [t for t in all_open if now - t.last_seen <= timedelta(days=s.window_days.of(t.category))]
+    open_ = [t for t in in_window if t.key not in snoozed_keys]
     closed = sorted((t for t in tickets if s.is_closed(t.state) and closed_at(t) >= since),
                     key=lambda t: (closed_at(t), t.id, t.tracker))
     mail_threads = threads(store.mail(since))
@@ -170,7 +171,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         stale=sorted((t for t in open_ if now - t.last_seen >= timedelta(days=s.stale_days.of(t.category))),
                      key=lambda t: (t.last_seen, t.id, t.tracker)),
         closed=closed,
-        hidden=len(all_open) - len(open_),
+        hidden=len(unclosed) - len(in_window),
         snoozed=snoozed,
         mail=[(a, f, [x for x in mail_threads if (x.latest.account, x.latest.folder) == (a, f)])
               for a, f in cfg.mailboxes()],

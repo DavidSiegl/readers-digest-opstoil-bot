@@ -287,6 +287,14 @@ def test_a_snoozed_ticket_leaves_every_list_until_its_date_or_a_change_of_state(
     assert "snoozed" not in format_digest(d, UTC)
 
 
+def test_a_snoozed_ticket_quiet_for_window_days_is_hidden_like_any_quiet_one(store, cfg):
+    store.record([mail("[OPS-1] quiet is now Open", at(1)), mail("[OPS-2] recent is now Open", at(14))])
+    for t in store.tickets():
+        store.snooze(t, None)
+    d = collect(store, cfg, at(14), at(16))
+    assert ids(t for t, _ in d.snoozed) == ["OPS-2"] and d.hidden == 1
+
+
 def test_a_snoozed_ticket_that_closed_is_listed_as_closed(store, cfg):
     store.record([mail("[OPS-1] a is now Open", at(1))])
     [t] = store.tickets()
