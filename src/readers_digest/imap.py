@@ -26,7 +26,7 @@ from readers_digest.config import Account, Folder, Role, Security, SyncSettings
 from readers_digest.store import Cursor, Mail
 from readers_digest.text import html_to_text
 
-HEADER_ITEMS = "(RFC822.SIZE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID)])"
+HEADER_ITEMS = "(RFC822.SIZE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID IN-REPLY-TO REFERENCES)])"
 BODY_ITEMS = "(BODY.PEEK[])"
 FETCH_CHUNK = 200
 BODY_CHUNK = 20
@@ -38,6 +38,8 @@ BODY_HEAD_CHARS = 2000
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _UID = re.compile(rb"\bUID (\d+)")
 _SIZE = re.compile(rb"\bRFC822\.SIZE (\d+)")
+# A msg-id of RFC 5322, 3.6.4, as In-Reply-To and References list them.
+_MSG_ID = re.compile(r"<[^<>\s]+>")
 # An RFC 2047 Q-encoded word, its text matched as raw bytes so that 8-bit ones are part of it.
 _Q_WORD = re.compile(rb"=\?[^?\s]+\?[qQ]\?[^?\s]*\?=")
 
@@ -345,7 +347,10 @@ def _headers(raw: bytes, account: str, f: Folder) -> tuple[Mail | None, str]:
         # Stable across runs and across UID renumbering, so dedup still works.
         h = hashlib.sha256(f"{sent_at.isoformat()}\0{sender}\0{subject}".encode()).hexdigest()
         message_id = f"<{h[:32]}@no-message-id.invalid>"
-    return Mail(message_id, account, f.name, f.role.value, sent_at, sender, subject), ""
+    in_reply_to = _MSG_ID.findall(_decode(msg.get("In-Reply-To", "")))
+    references = tuple(_MSG_ID.findall(_decode(msg.get("References", ""))))
+    return Mail(message_id, account, f.name, f.role.value, sent_at, sender, subject,
+                in_reply_to=in_reply_to[0] if in_reply_to else None, references=references), ""
 
 
 def _body(raw: bytes) -> tuple[str | None, str | None]:

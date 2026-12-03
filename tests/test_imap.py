@@ -32,10 +32,10 @@ NON_PEEK_BODY = re.compile(r"(?<!\.PEEK)\bBODY\[")
 
 
 def raw_mail(subject: str, sent: datetime | str, mid: str | None = "<m@example.com>",
-             body: str = "Hello there", ctype: str = "text/plain") -> bytes:
-    """A whole message as the server stores it; `mid` None leaves out Message-ID."""
+             body: str = "Hello there", ctype: str = "text/plain", extra: tuple[str, ...] = ()) -> bytes:
+    """A whole message as the server stores it; `mid` None leaves out Message-ID. `extra` are more header lines."""
     lines = ["From: news@example.com", f"Subject: {subject}",
-             f"Date: {sent if isinstance(sent, str) else format_datetime(sent)}"]
+             f"Date: {sent if isinstance(sent, str) else format_datetime(sent)}", *extra]
     if mid is not None:
         lines.append(f"Message-ID: {mid}")
     lines.append(f"Content-Type: {ctype}; charset=utf-8")
@@ -56,7 +56,13 @@ def unquote(s: str) -> str:
 def header_fields(raw: bytes, names: set[str]) -> bytes:
     """The named header fields of a raw message, as BODY[HEADER.FIELDS (...)] returns them."""
     head = raw.split(b"\r\n\r\n", 1)[0]
-    out = [line for line in head.split(b"\r\n") if line.split(b":", 1)[0].decode().upper() in names]
+    out, keep = [], False
+    for line in head.split(b"\r\n"):
+        # A line starting with white space continues the field above it.
+        if not line[:1].isspace():
+            keep = line.split(b":", 1)[0].decode().upper() in names
+        if keep:
+            out.append(line)
     return b"\r\n".join(out) + b"\r\n\r\n"
 
 
@@ -142,7 +148,7 @@ class FakeServer:
                 continue
             raw = self.messages[uid][1]
             if items == imap.HEADER_ITEMS:
-                fields = "SUBJECT FROM DATE MESSAGE-ID"
+                fields = re.search(r"HEADER\.FIELDS \(([^)]*)\)", items)[1]
                 body = header_fields(raw, set(fields.split()))
                 attrs = f"RFC822.SIZE {len(raw)} BODY[HEADER.FIELDS ({fields})]"
             elif items == imap.BODY_ITEMS:
@@ -323,6 +329,16 @@ def test_a_long_body_is_truncated_at_max_body_chars(cfg):
 
 
 # --- headers ----------------------------------------------------------------
+
+
+def test_thread_headers_are_read_as_message_ids(cfg):
+    extra = ("In-Reply-To: <2@x.example> (Sam's mail of Monday) <old@x.example>",
+             "References: <1@x.example>\r\n <2@x.example>")
+    server = FakeServer({"INBOX": {1: msg(1, extra=extra), 2: msg(1, mid="<3@x.example>")}})
+    first, plain = by_folder(run(server, cfg))["INBOX"].mails
+    assert (first.in_reply_to, first.references, first.thread_id) == (
+        "<2@x.example>", ("<1@x.example>", "<2@x.example>"), "<1@x.example>")
+    assert (plain.in_reply_to, plain.references, plain.thread_id) == (None, (), "<3@x.example>")
 
 
 def test_a_mail_without_message_id_gets_a_stable_synthetic_one(cfg):
