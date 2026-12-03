@@ -93,6 +93,20 @@ def test_tickets_page_groups_new_state_and_closed_with_links(store):
     assert model.Badge("new") in p.groups[0].rows[0].badges
 
 
+def test_a_ticket_row_offers_its_rules_actions(tmp_path):
+    cfg = _cfg(rules="[[rule]]\nname = \"rt\"\nsubject = '^RT #(?P<ticket>\\d+)(?: (?P<state>Resolved))?$'\n"
+                     "[rule.actions]\nTake = \"https://rt.example/{ticket}?Action=Take\"\n")
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([_mail("<1@x>", "RT #5", NOW - timedelta(hours=1)),
+                      _mail("<3@x>", "RT #6 Resolved", NOW - timedelta(hours=1)),
+                      _mail("<2@x>", "[T-1] Disk full is Open", NOW - timedelta(hours=1))])
+        rows = {r.key: r for g in _page(_view(store, cfg), "tickets").groups for r in g.rows}
+    assert [(a.label, a.url) for a in rows["ticket::5"].actions] == [("Take", "https://rt.example/5?Action=Take")]
+    assert rows["ticket::T-1"].actions == ()
+    # A closed ticket has nothing left to take or resolve.
+    assert rows["ticket::6"].actions == ()
+
+
 def test_mail_page_opens_with_todays_meetings_when_there_are_any(store):
     assert [g.title for g in _page(_view(store), "mail").groups] == ["work/INBOX"]
     url = "https://zoom.us/j/123"

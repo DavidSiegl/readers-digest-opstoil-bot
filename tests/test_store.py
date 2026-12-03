@@ -202,7 +202,7 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The columns each schema version added, as (table, column), newest first.
-ADDED_COLUMNS = {13: (("message", "calendar"),),
+ADDED_COLUMNS = {14: (("message", "actions"), ("ticket", "actions")), 13: (("message", "calendar"),),
                  12: (("message", "assignee"), ("ticket", "assignee")), 11: (("run", "error_wants_login"),),
                  10: (("message", "section"), ("ticket", "section")),
                  6: (("message", "gone"),),
@@ -250,6 +250,33 @@ def test_a_version_12_db_gains_the_invite_of_a_mail_read_again(tmp_path, cfg):
         assert s.invites() == []
         assert s.record([invite]) == 0
         assert s.invites() == [(at(2), "BEGIN:VCALENDAR")]
+
+
+# The update rule of CONFIG, with two actions.
+WITH_ACTIONS = CONFIG.replace('url = "https://tracker.example.com/{ticket}"\n',
+                              'url = "https://tracker.example.com/{ticket}"\n[rule.actions]\n'
+                              'Assign = "https://tracker.example.com/assign?key={ticket}"\n'
+                              'Comment = "https://tracker.example.com/comment?key={ticket}"\n', 1)
+
+
+def test_a_ticket_keeps_the_actions_of_its_newest_mail_that_has_any(tmp_path):
+    # The reminder rule names no actions, as a tracker's reminder and batched-update rules need not.
+    with Store(tmp_path / "state.db", make_config(base=WITH_ACTIONS).rules) as s:
+        s.record([mail("[OPS-1] Disk full", at(1)), mail("Reminder: OPS-1", at(2)), mail("[OPS-2] Slow", at(1))])
+        assert {t.id: [(a.label, a.url) for a in t.actions] for t in s.tickets()} == {
+            "OPS-1": [("Assign", "https://tracker.example.com/assign?key=OPS-1"),
+                      ("Comment", "https://tracker.example.com/comment?key=OPS-1")],
+            "OPS-2": [("Assign", "https://tracker.example.com/assign?key=OPS-2"),
+                      ("Comment", "https://tracker.example.com/comment?key=OPS-2")]}
+
+
+def test_a_version_13_db_gives_its_tickets_their_rules_actions(tmp_path):
+    db, rules = tmp_path / "state.db", make_config(base=WITH_ACTIONS).rules
+    with Store(db, rules) as s:
+        s.record([mail("[OPS-1] Disk full", at(1))])
+    downgrade(db, 13)
+    with Store(db, rules) as s:
+        assert [[a.label for a in t.actions] for t in s.tickets()] == [["Assign", "Comment"]]
 
 
 def test_a_ticket_keeps_the_assignee_its_newest_mail_naming_one_gives(tmp_path):

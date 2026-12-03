@@ -6,8 +6,11 @@ Features a fuller version could have; none is started.
 
 - **Replying.** An editor for the model's reply draft and an outbox that
   sends it after the reader confirms, instead of the copy button.
-- **Ticket-system actions.** Look up or change a ticket in its system (take
-  it over, close it) from the digest or the window, per ticket system.
+- **Ticket-system actions through an API.** Change a ticket in its system
+  (take it over, close it) without opening its page, or look up what mail
+  does not carry, with credentials per system. A rule's `actions` link to
+  the system's pages instead; GitHub, GitLab, Jira Cloud, OTRS/Znuny and
+  Zammad have no such page buildable from the ticket's number in the mail.
 - **Teams notification mail.** Parse Teams' "you have unread messages" mail
   as a fallback when the web session is logged out.
 - **A `mail` command.** `show` lists inbox mail since the previous working
@@ -26,12 +29,14 @@ Features a fuller version could have; none is started.
   window_days plus the state before it; the cost grows with retention
   (review 18). Closed by narrowing the query to mail since the earliest
   window's start plus each ticket's last state before it.
-- **The window's snooze buttons have not run anywhere.** digest/04 asks
-  for a manual run of `readers-digest gui`, but GTK 4 and libadwaita are
-  missing where it was written, and gui/window.py is omitted from
-  coverage: the MenuButton popover, set_create_popup_func, the Calendar
-  date read and the snooze and unsnooze button wiring are unexercised
-  (review 17, finding 2). Closed by that manual run.
+- **The window's snooze and actions buttons have not run anywhere.**
+  digest/04 and outbound/02 ask for a manual run of `readers-digest gui`,
+  but GTK 4 and libadwaita are missing where they were written, and
+  gui/window.py is omitted from coverage: the snooze MenuButton popover,
+  set_create_popup_func, the Calendar date read, the snooze and unsnooze
+  button wiring, and the ticket rows' actions menu (`_actions_button`)
+  are unexercised (review 17, finding 2; review 24, R1-F2). Closed by
+  that manual run.
 - **The window can still wait on a large sync.** Opening the state db
   takes no write lock when it is current, but SQLite's rollback journal
   makes readers wait while a writer whose changes outgrew its page cache

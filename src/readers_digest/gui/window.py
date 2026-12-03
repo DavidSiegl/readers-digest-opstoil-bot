@@ -33,6 +33,7 @@ from readers_digest.config import Config, ConfigError  # noqa: E402
 from readers_digest.digest import collect, midnight, previous_working_day  # noqa: E402
 from readers_digest.gui import code_stamp, model  # noqa: E402
 from readers_digest.gui.tray import Tray  # noqa: E402
+from readers_digest.rules import Action  # noqa: E402
 from readers_digest.store import Store, default_path  # noqa: E402
 
 # Reverse-DNS id of the application, after the GitHub account the repository lives under. The .desktop
@@ -490,6 +491,8 @@ def _row(r: model.Row, win: Window, key: str) -> Gtk.Widget:
                     partial(win.copy, r.draft, "the draft")))
     if r.link:
         add(_button("adw-external-link-symbolic", "Open", partial(win.open_link, r.link)))
+    if r.actions:
+        add(_actions_button(r.actions, win))
     if r.ticket is not None and r.snoozed:
         add(_button("edit-undo-symbolic", "Unsnooze: list it again", partial(win.unsnooze, r.ticket)))
     elif r.ticket is not None:
@@ -509,6 +512,23 @@ def _choice(label: str, clicked: Callable[[], None]) -> Gtk.Button:
     btn = Gtk.Button(label=label, css_classes=["flat"])
     btn.connect("clicked", lambda _b: clicked())
     return btn
+
+
+def _actions_button(actions: tuple[Action, ...], win: Window) -> Gtk.MenuButton:
+    """A button whose popover lists `actions` by label, each opening its page in the browser."""
+    popover = Gtk.Popover()
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6, margin_bottom=6, margin_start=6,
+                  margin_end=6)
+
+    def open_page(url: str) -> None:
+        popover.popdown()
+        win.open_link(url)
+
+    for a in actions:
+        box.append(_choice(a.label, partial(open_page, a.url)))
+    popover.set_child(box)
+    return Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                          tooltip_text="Do something in the ticket system: opens its page", popover=popover)
 
 
 def _snooze_button(ticket: str, win: Window) -> Gtk.MenuButton:

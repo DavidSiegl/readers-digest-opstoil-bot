@@ -18,7 +18,9 @@ only adds. A rule gives a fixed `state` or `category` for a template that
 names neither, used when its subject did not give it; never for a group its
 body pattern reads, since a mail whose body says nothing would then undo
 what an earlier body said. Any other named group of
-the subject, such as a repository, can fill in the rule's `url`. Rules are
+the subject, such as a repository, can fill in the rule's `url` and its
+`actions`: links to the ticket system's own page for doing something to the
+ticket (taking it, replying), each with a label. Rules are
 tried in the order the config lists them; the first that matches wins.
 """
 
@@ -29,6 +31,7 @@ from dataclasses import dataclass
 from email.utils import parseaddr
 from enum import StrEnum
 from string import Formatter
+from typing import NamedTuple
 from urllib.parse import quote
 
 
@@ -44,6 +47,15 @@ class Kind(StrEnum):
     # Mail in a `tickets` folder that no rule matched: counted in the digest's
     # footer, so a template the rules do not know yet shows up instead of vanishing.
     UNPARSED = "unparsed"
+
+
+class Action(NamedTuple):
+    """A link to a ticket system's page for doing something to one ticket."""
+
+    # What the link is called, as the config names it: "Take", "Reply".
+    label: str
+    # In a Rule, a template as Rule.url is; in a Match, filled in.
+    url: str
 
 
 @dataclass(frozen=True)
@@ -74,6 +86,8 @@ class Rule:
     body: re.Pattern[str] | None = None
     # The digest section its tickets are listed in instead of Open (digest.Section); None for Open.
     section: str | None = None
+    # Its tickets' actions, in the order they are offered.
+    actions: tuple[Action, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -95,6 +109,8 @@ class Match:
     section: str | None = None
     # As the tracker names them, in the mail's words; None when neither subject nor body did.
     assignee: str | None = None
+    # The rule's actions filled in from this subject, as `url` is; one is left out when `url` would be None.
+    actions: tuple[Action, ...] = ()
 
 
 class Rules:
@@ -106,21 +122,13 @@ class Rules:
         Raises ValueError for a rule whose subject pattern has no `ticket`
         group, whose kind is neither UPDATE nor REMINDER, whose tracker
         contains ":", whose body pattern names none of the groups title,
-        state, category and assignee or names one the rule also fixes, or whose url is not
-        a format string of plain {name} fields, {ticket} among them, each
-        naming a group of the subject pattern.
+        state, category and assignee or names one the rule also fixes, whose url or
+        action's url is not a format string of plain {name} fields, {ticket}
+        among them, each naming a group of the subject pattern, or that has an
+        action with a blank label.
         """
         for r in rules:
-            if "ticket" not in r.subject.groupindex:
-                raise ValueError(f"rule {r.name!r}: subject pattern has no (?P<ticket>…) group")
-            if r.kind not in (Kind.UPDATE, Kind.REMINDER):
-                raise ValueError(f"rule {r.name!r}: kind must be update or reminder, not {r.kind}")
-            if ":" in r.tracker:
-                raise ValueError(f"rule {r.name!r}: tracker {r.tracker!r} must not contain ':'")
-            if r.body is not None:
-                _check_body(r.name, r.body, r.state, r.category)
-            if r.url is not None:
-                _check_url(r.name, r.url, r.subject)
+            _check_rule(r)
         self.rules = tuple(rules)
 
     def match(self, subject: str, sender: str = "", head: str = "") -> Match | None:
@@ -141,7 +149,8 @@ class Rules:
             found = (m, r.body.search(head) if r.body is not None else None)
             return Match(r.name, r.kind, r.tracker, m["ticket"].strip(), _first(found, "title"),
                          _first(found, "state") or r.state, _first(found, "category") or r.category, _url(r.url, m),
-                         r.section, _first(found, "assignee"))
+                         r.section, _first(found, "assignee"),
+                         tuple(Action(a.label, url) for a in r.actions if (url := _url(a.url, m)) is not None))
         return None
 
     @property
@@ -149,7 +158,7 @@ class Rules:
         """Changes whenever a change to the rules could change what match() returns for some mail."""
         parts = [[r.name, r.subject.pattern, r.subject.flags, r.sender and r.sender.pattern,
                   r.sender and r.sender.flags, r.kind, r.state, r.category, r.url, r.tracker,
-                  r.body and r.body.pattern, r.body and r.body.flags, r.section]
+                  r.body and r.body.pattern, r.body and r.body.flags, r.section, r.actions]
                  for r in self.rules]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
@@ -166,6 +175,24 @@ def address(sender: str) -> str:
     return parseaddr(sender)[1].lower() or sender.strip().lower()
 
 
+def _check_rule(r: Rule) -> None:
+    """Raise ValueError unless rule `r` is as Rules() requires of each rule."""
+    if "ticket" not in r.subject.groupindex:
+        raise ValueError(f"rule {r.name!r}: subject pattern has no (?P<ticket>…) group")
+    if r.kind not in (Kind.UPDATE, Kind.REMINDER):
+        raise ValueError(f"rule {r.name!r}: kind must be update or reminder, not {r.kind}")
+    if ":" in r.tracker:
+        raise ValueError(f"rule {r.name!r}: tracker {r.tracker!r} must not contain ':'")
+    if r.body is not None:
+        _check_body(r.name, r.body, r.state, r.category)
+    if r.url is not None:
+        _check_url(f"rule {r.name!r}", r.url, r.subject)
+    for a in r.actions:
+        if not a.label.strip():
+            raise ValueError(f"rule {r.name!r}: action label must not be blank")
+        _check_url(f"rule {r.name!r}: action {a.label!r}", a.url, r.subject)
+
+
 def _check_body(rule: str, body: re.Pattern[str], state: str | None, category: str | None) -> None:
     """Raise ValueError unless `body` is as Rules() requires of the body pattern of the rule named `rule`.
 
@@ -179,24 +206,27 @@ def _check_body(rule: str, body: re.Pattern[str], state: str | None, category: s
                              f" one: a mail whose body names no {name} would set it")
 
 
-def _check_url(rule: str, url: str, subject: re.Pattern[str]) -> None:
-    """Raise ValueError unless `url` is as Rules() requires of the url of the rule named `rule`."""
+def _check_url(where: str, url: str, subject: re.Pattern[str]) -> None:
+    """Raise ValueError, its message starting with `where`, unless `url` is as Rules() requires of a url.
+
+    `subject` is the subject pattern of the url's rule.
+    """
     try:
         fields = list(Formatter().parse(url))
     except ValueError as e:
-        raise ValueError(f"rule {rule!r}: url {url!r}: {e}") from None
+        raise ValueError(f"{where}: url {url!r}: {e}") from None
     names = set()
     for _, name, spec, conversion in fields:
         if name is None:
             continue
         if name not in subject.groupindex:
-            raise ValueError(f"rule {rule!r}: url field {{{name}}} is not a group of the subject pattern")
+            raise ValueError(f"{where}: url field {{{name}}} is not a group of the subject pattern")
         if spec or conversion:
-            raise ValueError(f"rule {rule!r}: url field {{{name}}} must be a plain {{name}},"
+            raise ValueError(f"{where}: url field {{{name}}} must be a plain {{name}},"
                              " with no conversion or format spec")
         names.add(name)
     if "ticket" not in names:
-        raise ValueError(f"rule {rule!r}: url must contain {{ticket}}")
+        raise ValueError(f"{where}: url must contain {{ticket}}")
 
 
 def _url(template: str | None, m: re.Match[str]) -> str | None:

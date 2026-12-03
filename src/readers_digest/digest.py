@@ -437,7 +437,14 @@ def _open_line(x: Ticket, d: Digest) -> str:
     parts = [_ticket(x), md(x.title or "") or "(no title)", _category(x), f"open {age(d.now - x.first_seen)}"]
     if x.reminders:
         parts.append(f"{'⚠ ' if x.reminders >= 2 else ''}{x.reminders} reminder{'s' if x.reminders > 1 else ''}")
-    return "- " + " · ".join(parts + _reopened_part(x, d))
+    return "- " + " · ".join(parts + _reopened_part(x, d) + _action_links(x, d))
+
+
+def _action_links(x: Ticket, d: Digest) -> list[str]:
+    # A closed ticket has nothing left to take or resolve.
+    if d.settings.is_closed(x.state):
+        return []
+    return [f"[{md(a.label)}](<{a.url}>)" for a in x.actions]
 
 
 def _open_lines(d: Digest) -> list[str]:
@@ -471,7 +478,7 @@ def _short_line(x: Ticket, d: Digest) -> str:
 def _state_line(x: Ticket, d: Digest, state: str) -> str:
     # A ticket's line for the lists other than Open, `state` saying its state.
     parts = [_ticket(x), md(x.title or "") or "(no title)", _category(x), state]
-    return "- " + " · ".join(parts + _reopened_part(x, d))
+    return "- " + " · ".join(parts + _reopened_part(x, d) + _action_links(x, d))
 
 
 def _reopened_part(x: Ticket, d: Digest) -> list[str]:

@@ -18,7 +18,7 @@ from types import MappingProxyType
 from typing import Any
 
 from readers_digest import mask
-from readers_digest.rules import Kind, Rule, Rules
+from readers_digest.rules import Action, Kind, Rule, Rules
 
 # How the config compiles every regular expression it holds: case-insensitively.
 PATTERN_FLAGS = re.IGNORECASE
@@ -264,8 +264,12 @@ def _rule(t: "_Table") -> Rule:
     section = section.strip() if section is not None else None
     if section == "":
         raise ConfigError(f"{t.where}section: must not be blank")
+    table = t.table("actions")
+    # In the order the file writes them, which TOML keeps; labels stripped as a section is.
+    actions = tuple(Action(label.strip(), table.string(label)) for label in list(table.raw))
+    table.done()
     r = Rule(name, subject, t.regex("sender"), kind, t.opt_string("state"), t.opt_string("category"),
-             t.opt_string("url"), t.opt_string("tracker") or "", t.regex("body"), section)
+             t.opt_string("url"), t.opt_string("tracker") or "", t.regex("body"), section, actions)
     t.done()
     return r
 
