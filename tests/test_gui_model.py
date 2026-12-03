@@ -27,6 +27,21 @@ def _cfg(teams: bool = False):
     })
 
 
+def test_stale_rows_name_their_categorys_days_when_categories_differ(tmp_path):
+    cfg = parse({
+        "account": [{"name": "work", "host": "imap.example.com", "user": "a@example.com",
+                     "password_command": ["true"], "folder": [{"name": "Tickets", "role": "tickets"}]}],
+        "rule": [{"name": "t", "subject": r"^\[(?P<ticket>(?P<category>[A-Z]+)-\d+)\] (?P<title>.+)$"}],
+        "digest": {"stale_days": {"default": 5, "HD": 1}},
+    })
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([_mail("<1@x>", "[HD-1] Printer", NOW - timedelta(days=2)),
+                      _mail("<2@x>", "[OPS-1] Disk", NOW - timedelta(days=6))])
+        [stale] = [g for g in _page(_view(store, cfg), "tickets").groups if g.title == "Stale"]
+    assert [[b.text for b in r.badges] for r in stale.rows] == [["no mail for 6d, stale after 5 days"],
+                                                                ["no mail for 2d, stale after 1 day"]]
+
+
 def _mail(mid: str, subject: str, at: datetime, folder: str = "Tickets", body: str | None = None) -> Mail:
     role = "tickets" if folder == "Tickets" else "mail"
     return Mail(mid, "work", folder, role, at, "Sam Sender <sam@example.com>", subject, body)

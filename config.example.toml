@@ -122,6 +122,8 @@ url = "https://helpdesk.example.com/requests/{ticket}"
 [digest]
 # stale_days = 5          # open with no mail this long: listed as stale
 # window_days = 14        # open with no mail this long: no longer listed, only counted
+# Either may differ by category, named ignoring case; others get the default:
+# stale_days = { default = 5, Helpdesk = 1 }
 # Only tickets whose category this finds (or whose category is unknown) are
 # shown, unless `show --all`. Leave it out to show every ticket.
 focus = '^(OPS|Helpdesk)$'

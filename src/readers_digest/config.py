@@ -10,14 +10,15 @@ import ipaddress
 import os
 import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from readers_digest import mask
 from readers_digest.rules import Kind, Rule, Rules
-
 
 # How the config compiles every regular expression it holds: case-insensitively.
 PATTERN_FLAGS = re.IGNORECASE
@@ -89,14 +90,33 @@ class SyncSettings:
 
 
 @dataclass(frozen=True)
+class Days:
+    """A number of days that can differ by ticket category, as `stale_days = 5` or `{ default = 5, Helpdesk = 1 }`."""
+
+    default: int
+    # The days of each category the config names, by its casefolded name. Read-only.
+    by_category: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
+
+    def of(self, category: str | None) -> int:
+        """The days of tickets of `category`, ignoring case; the default for None or a category not named."""
+        return self.default if category is None else self.by_category.get(category.casefold(), self.default)
+
+    @property
+    def uniform(self) -> int | None:
+        """The days of every category when they are all the same; None when some category's differ."""
+        distinct = {self.default, *self.by_category.values()}
+        return distinct.pop() if len(distinct) == 1 else None
+
+
+@dataclass(frozen=True)
 class DigestSettings:
     """[digest]: which tickets the digest lists, and how it groups them."""
 
     # An open ticket with no mail for this many days is listed as stale.
-    stale_days: int = 5
+    stale_days: Days = Days(5)
     # An open ticket with no mail for this many days is no longer listed at all,
     # only counted in the footer: a ticket whose closing mail never came would stay forever.
-    window_days: int = 14
+    window_days: Days = Days(14)
     # Searched (case-insensitively) in a ticket's category; the digest shows only
     # tickets it finds or whose category is unknown, unless asked for all. None shows all.
     focus: re.Pattern[str] | None = None
@@ -261,18 +281,23 @@ def _digest(t: "_Table") -> DigestSettings:
     d = DigestSettings()
     closed = t.strings("closed_states", sorted(d.closed_states))
     s = DigestSettings(
-        stale_days=t.whole("stale_days", d.stale_days),
-        window_days=t.whole("window_days", d.window_days),
+        stale_days=t.days("stale_days", d.stale_days.default),
+        window_days=t.days("window_days", d.window_days.default),
         focus=t.regex("focus"),
         closed_states=frozenset(c.casefold() for c in closed),
         state_order=tuple(t.strings("state_order", [])),
     )
     t.done()
     # A ticket quiet for window_days is no longer listed at all, so it can
-    # be listed as stale only before then.
-    if s.stale_days >= s.window_days:
-        raise ConfigError(f"{t.where}stale_days: must be less than window_days ({s.window_days}), or no ticket is"
+    # be listed as stale only before then, in every category.
+    stale, window = s.stale_days, s.window_days
+    if stale.default >= window.default:
+        raise ConfigError(f"{t.where}stale_days: must be less than window_days ({window.default}), or no ticket is"
                           " ever listed as stale")
+    for c in sorted({*stale.by_category, *window.by_category}):
+        if stale.of(c) >= window.of(c):
+            raise ConfigError(f"{t.where}stale_days: must be less than window_days for {c} ({stale.of(c)}"
+                              f" against {window.of(c)}), or none of its tickets is ever listed as stale")
     return s
 
 
@@ -354,6 +379,24 @@ class _Table:
         if value < 0:
             raise ConfigError(f"{self.where}{key}: must not be negative")
         return value
+
+    def days(self, key: str, default: int) -> Days:
+        """`key` as a whole number of days, or a table of them by category with an optional `default`.
+
+        The table's keys, `default` included, are compared ignoring case.
+        """
+        given = self.raw.get(key, default)
+        if isinstance(given, int) and not isinstance(given, bool):
+            return Days(self.whole(key, default))
+        if not isinstance(given, dict):
+            raise ConfigError(f"{self.where}{key}: must be a whole number or a table, not {type(given).__name__}")
+        table = self.table(key)
+        by_name: dict[str, int] = {}
+        for name in list(table.raw):
+            if name.casefold() in by_name:
+                raise ConfigError(f"{self.where}{key}: {name} is named twice, ignoring case")
+            by_name[name.casefold()] = table.whole(name)
+        return Days(by_name.pop("default", default), MappingProxyType(by_name))
 
     def number(self, key: str, default: Any = _MISSING) -> float:
         value = self._take(key, default, (int, float), "a number")
