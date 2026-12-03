@@ -209,3 +209,12 @@ def test_code_stamp_of_a_zip_archive_changes_when_it_is_replaced(tmp_path):
     assert code_stamp(pyz) != first
     pyz.unlink()
     assert code_stamp(pyz) is None
+
+
+def test_snoozed_tickets_leave_the_tickets_page_and_the_footer_counts_them(store):
+    store.record([_mail("<1@x>", "[T-1] Disk full is Open", NOW - timedelta(hours=3))])
+    [t] = store.tickets()
+    store.snooze(t, None)
+    v = _view(store)
+    assert all(not g.rows for g in _page(v, "tickets").groups)
+    assert v.footer.endswith(" · 1 snoozed")

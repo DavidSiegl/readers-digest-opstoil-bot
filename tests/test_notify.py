@@ -65,3 +65,9 @@ def test_send_escapes_markup_and_keeps_the_line_on_one_line():
     send("Teams: 1 chat for you (<b>URGENT</b>\n& more)", run=lambda a, **kw: argv.extend(a) or
          subprocess.CompletedProcess(a, 0, "", ""))
     assert argv[-1] == "Teams: 1 chat for you (&lt;b&gt;URGENT&lt;/b&gt; &amp; more)"
+
+
+def test_a_snoozed_new_ticket_is_not_announced(store, cfg):
+    store.record([mail("[OPS-1] noisy", at(2)), mail("[OPS-2] new", at(2))])
+    store.snooze(store.tickets()[0], None)
+    assert run(store, cfg, at(3)) == "1 new ticket (OPS-2)"

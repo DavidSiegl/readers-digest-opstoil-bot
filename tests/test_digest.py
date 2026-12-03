@@ -268,3 +268,28 @@ def test_text_from_others_cannot_make_a_link_or_markup_in_the_digest(store, cfg)
     line = next(x for x in text.splitlines() if "Reset" in x)
     assert line == (r"- 2026-11-03 10:00 · Mallory\_\* · \[Reset your password\](https://phish.example) "
                     r"\<b\>now\</b\>")
+
+
+def test_a_snoozed_ticket_leaves_every_list_until_its_date_or_a_change_of_state(store, cfg):
+    store.record([mail("[OPS-1] old is now Open", at(1)), mail("[OPS-2] new is now Open", at(3)),
+                  mail("[OPS-3] changed is now Open", at(1)), mail("[OPS-3] changed is now Waiting", at(3))])
+    for t in store.tickets():
+        store.snooze(t, at(10))
+    d = collect(store, cfg, at(2), at(8))
+    assert (d.open_by_state, d.new, d.changed, d.stale, d.hidden, d.snoozed) == ([], [], [], [], 0, 3)
+    assert "Unparsed subjects: 0 · 3 snoozed" in format_digest(d, UTC)
+    store.record([mail("[OPS-1] old is now Waiting", at(8))])
+    d = collect(store, cfg, at(2), at(9))
+    assert [(s, ids(ts)) for s, ts in d.open_by_state] == [("Waiting", ["OPS-1"])] and d.snoozed == 2
+    d = collect(store, cfg, at(2), at(10))
+    assert ids(d.new) == ["OPS-2"] and ids(d.changed) == ["OPS-3", "OPS-1"] and d.snoozed == 0
+    assert "snoozed" not in format_digest(d, UTC)
+
+
+def test_a_snoozed_ticket_that_closed_is_listed_as_closed(store, cfg):
+    store.record([mail("[OPS-1] a is now Open", at(1))])
+    [t] = store.tickets()
+    store.snooze(t, None)
+    store.record([mail("[OPS-1] a is now Closed", at(3))])
+    d = collect(store, cfg, at(2), at(4))
+    assert ids(d.closed) == ["OPS-1"] and d.snoozed == 0

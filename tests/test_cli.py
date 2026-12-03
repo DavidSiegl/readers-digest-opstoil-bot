@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import CONFIG, at, mail
+from conftest import CONFIG, at, mail, make_config
 from test_imap import PASSWORD, USER, FakeIMAP, FakeServer
 
 from readers_digest import check, cli
@@ -434,3 +434,34 @@ def test_check_reports_a_config_that_does_not_load(home, capsys):
     assert main(home, "check") == 1
     [line] = capsys.readouterr().out.splitlines()
     assert line.startswith(f"FAIL config {home / 'config.toml'}: ") and "nosuch" in line
+
+
+def test_snooze_and_unsnooze_name_a_ticket_by_its_id(home, cfg, capsys):
+    with Store(home / "db" / "state.db", cfg.rules) as s:
+        s.record([mail("[OPS-1] a", at(1))])
+    assert main(home, "snooze", "OPS-1", "--for-good") == 0
+    assert capsys.readouterr().out == "snoozed OPS-1 for good, or until a mail changes its state\n"
+    assert main(home, "unsnooze", "OPS-1") == 0
+    assert main(home, "unsnooze", "OPS-1") == 0
+    assert capsys.readouterr().out == "unsnoozed OPS-1\nOPS-1 was not snoozed\n"
+    assert main(home, "snooze", "OPS-2", "--for-good") == 1
+    assert "no ticket OPS-2" in capsys.readouterr().err
+
+
+def test_snooze_asks_for_tracker_and_id_when_two_trackers_have_the_id(home, capsys):
+    extra = "[[rule]]\nname = \"desk\"\ntracker = \"desk\"\nsubject = '^Request #(?P<ticket>\\d+)$'\n" \
+            "[[rule]]\nname = \"hr\"\ntracker = \"hr\"\nsubject = '^HR #(?P<ticket>\\d+)$'\n"
+    (home / "config.toml").write_text(CONFIG + extra)
+    with Store(home / "db" / "state.db", make_config(extra).rules) as s:
+        s.record([mail("Request #12", at(1)), mail("HR #12", at(1))])
+    assert main(home, "snooze", "12", "--for-good") == 1
+    assert "12 names 2 tickets; name one of desk:12, hr:12" in capsys.readouterr().err
+    assert main(home, "snooze", "hr:12", "--until", "2099-01-01") == 0
+    assert capsys.readouterr().out == "snoozed hr:12 until 2099-01-01 00:00, or until a mail changes its state\n"
+    with Store(home / "db" / "state.db", make_config(extra).rules) as s:
+        assert list(s.snoozes()) == ["ticket:hr:12"]
+
+
+def test_snooze_refuses_a_date_that_has_passed(home, capsys):
+    assert main(home, "snooze", "OPS-1", "--until", "2020-01-01") == 1
+    assert "is not in the future" in capsys.readouterr().err

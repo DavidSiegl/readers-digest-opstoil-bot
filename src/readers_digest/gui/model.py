@@ -285,4 +285,6 @@ def _footer(d: Digest, t) -> str:
     parts.append(f"{d.unparsed} unparsed")
     if d.hidden:
         parts.append(f"{d.hidden} quiet ticket{'s' if d.hidden > 1 else ''} not shown")
+    if d.snoozed:
+        parts.append(f"{d.snoozed} snoozed")
     return " · ".join(parts)

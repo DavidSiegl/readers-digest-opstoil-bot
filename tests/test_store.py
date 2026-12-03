@@ -7,7 +7,7 @@ import pytest
 from conftest import at, mail, make_config
 
 from readers_digest.digest import collect, format_digest
-from readers_digest.store import SCHEMA_VERSION, Cursor, Source, Store, Tag
+from readers_digest.store import SCHEMA_VERSION, Cursor, Snooze, Source, Store, Tag, Ticket
 from readers_digest.teams.chat import Conversation, Message
 
 
@@ -518,3 +518,35 @@ def test_a_version_5_db_has_no_mail_gone(tmp_path, cfg):
     with Store(db, cfg.rules) as s:
         assert [m.message_id for m in s.mail(at(1))] == ["<1@x>"]
         assert s.mark_gone("work", "INBOX", at(1), []) == 1
+
+
+def test_a_snooze_keeps_the_ticket_s_state_at_and_unsnooze_ends_it(store):
+    store.record([mail("[OPS-1] a is now Open", at(1)), mail("[OPS-2] b", at(1))])
+    one, two = store.tickets()
+    store.snooze(one, at(10))
+    store.snooze(two, None)
+    assert store.snoozes() == {one.key: Snooze(at(10), at(1)), two.key: Snooze(None, None)}
+    store.snooze(one, None)
+    assert store.snoozes()[one.key] == Snooze(None, at(1))
+    assert store.unsnooze(one) and not store.unsnooze(one)
+    assert list(store.snoozes()) == [two.key]
+
+
+def test_a_snooze_holds_until_its_date_or_a_change_of_state():
+    s = Snooze(at(10), at(1))
+    t = Ticket("", "OPS-1", None, None, None, "Open", at(1), at(1), at(2), 0)
+    assert s.holds(t, at(9)) and not s.holds(t, at(10))
+    assert not s.holds(replace(t, state_at=at(3)), at(9))
+    assert Snooze(None, at(1)).holds(t, at(30))
+
+
+def test_prune_drops_the_snoozes_of_tickets_it_deletes_and_those_that_ended_before_its_cut(store):
+    store.record([mail("[OPS-1] old", at(1)), mail("[OPS-2] busy", at(20)), mail("[OPS-3] busy", at(20))])
+    old, busy, ended = store.tickets()
+    store.snooze(old, None)
+    store.snooze(busy, None)
+    store.snooze(ended, at(5))
+    store.prune(at(10), dry_run=True)
+    assert len(store.snoozes()) == 3
+    store.prune(at(10))
+    assert list(store.snoozes()) == [busy.key]

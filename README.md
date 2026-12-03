@@ -222,6 +222,8 @@ readers-digest show      # prints the digest and writes digest.md
 | `review` | Send the mail and chats not reviewed yet to `[review] command`, store a tag for each, write `review.md`. |
 | `match SUBJECT` | Say which rule reads a subject and what it reads; exit 1 when none does. `--from` gives the sender, `--body TEXT` or `--body-file PATH` the body for `body` patterns. |
 | `unparsed` | List the unparsed mail of tickets folders by sender, grouped by the words its subjects start with, largest group first, for writing the rules it lacks. `--days N` looks at the last N days only; `--suggest` adds a `[[rule]]` to start from after each group, with how many of its subjects that rule matches. |
+| `snooze TICKET --until DATE` or `--for-good` | Leave an open ticket out of the digest, the window and the notifier until DATE, or for good; a mail that changes its state brings it back sooner. TICKET is its id as the digest shows it, or `TRACKER:ID` when two trackers have that id. The footer counts snoozed tickets. Only the state db changes, never the mailbox. |
+| `unsnooze TICKET` | End a ticket's snooze. |
 | `prune --days N` | Delete what has been quiet for N days, then shrink the db. `--dry-run` only says what would go. |
 | `gui` | Open the window with a tray icon. |
 | `check` | Test the setup, one line per check: the config loads; each account's password command, its login and its folders, with the closest names on the server for a folder that is not there; with Teams on, Playwright, Chromium and the last `teams-login`; that `[review] command` is on PATH. Reads no mail; exit 1 if a check fails. |

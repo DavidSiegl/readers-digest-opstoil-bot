@@ -1,4 +1,4 @@
-"""SQLite state: the mail sync read, the tickets folded from it, IMAP cursors, and what review and the notifier did.
+"""SQLite state: the mail sync read, the tickets folded from it, IMAP cursors, what review, notifier and reader did.
 
 `message` is the source of truth. Each row also holds what the rules made
 of it (rules.Match), and `ticket` holds one row per ticket, recomputed from
@@ -14,6 +14,9 @@ The rules' fingerprint is stored too. A Store opened with different rules
 matches every stored message again and refolds every ticket before it does
 anything else, so a rule fixed in the config also fixes the mail it used to
 misread, with nothing to remember to run.
+
+What the reader did is the tickets they snoozed (Snooze): their own
+state, kept here so that the mailbox is never written to.
 """
 
 import os
@@ -161,6 +164,17 @@ CREATE TABLE IF NOT EXISTS reviewed_mail (
     key        TEXT NOT NULL
 );
 
+-- Tickets the reader snoozed (Snooze), by the ticket's tracker and id.
+-- until is NULL for a snooze for good; state_at is the ticket's state_at
+-- when it was snoozed, NULL if it had no state then.
+CREATE TABLE IF NOT EXISTS snooze (
+    tracker  TEXT NOT NULL,
+    id       TEXT NOT NULL,
+    until    TEXT,
+    state_at TEXT,
+    PRIMARY KEY (tracker, id)
+);
+
 -- Settings of the db itself; key 'rules' holds Rules.fingerprint of the rules
 -- the message rows were matched with.
 CREATE TABLE IF NOT EXISTS meta (
@@ -175,8 +189,9 @@ CREATE TABLE IF NOT EXISTS meta (
 # also needs a step in _upgrade that takes an older db's rows there; an added
 # one needs none, since _upgrade runs SCHEMA on any older db. A change to how
 # _fold reads mail needs it raised too, since an upgrade refolds every ticket:
-# version 8 has a state spelled in another case keep its state_at.
-SCHEMA_VERSION = 8
+# version 8 has a state spelled in another case keep its state_at. Version 9
+# adds the snooze table.
+SCHEMA_VERSION = 9
 
 
 @dataclass(frozen=True)
@@ -251,8 +266,22 @@ class Ticket:
     @property
     def key(self) -> str:
         """Names the ticket among every ticket and every other kind of entry, as the notifier and the window key it."""
-        # _TICKET_KEYS spells it the same in SQL.
+        # _TICKET_KEYS spells it the same in SQL, and Store.snoozes in its keys.
         return f"ticket:{self.tracker}:{self.id}"
+
+
+@dataclass(frozen=True)
+class Snooze:
+    """A ticket the reader snoozed: left out of the digest until a date, or for good, unless its state changes."""
+
+    # When it ends; None for a snooze for good.
+    until: datetime | None
+    # The ticket's Ticket.state_at when it was snoozed: a mail that gives it another state ends the snooze.
+    state_at: datetime | None
+
+    def holds(self, t: Ticket, now: datetime) -> bool:
+        """This snooze of `t` is in force at `now`: `until` is after `now`, or None, and `t` is in the same state."""
+        return (self.until is None or now < self.until) and t.state_at == self.state_at
 
 
 @dataclass(frozen=True)
@@ -568,6 +597,22 @@ class Store:
             for r in self.con.execute("SELECT * FROM ticket ORDER BY first_seen, id, tracker")
         ]
 
+    def snoozes(self) -> dict[str, Snooze]:
+        """Every snooze stored, in force or not (Snooze.holds decides), by its ticket's Ticket.key."""
+        return {f"ticket:{r['tracker']}:{r['id']}": Snooze(_dt(r["until"]), _dt(r["state_at"]))
+                for r in self.con.execute("SELECT * FROM snooze")}
+
+    def snooze(self, t: Ticket, until: datetime | None) -> None:
+        """Snooze `t` until `until` (None: for good) in its current state, replacing any snooze it had."""
+        with self._transaction():
+            self.con.execute("INSERT OR REPLACE INTO snooze (tracker, id, until, state_at) VALUES (?, ?, ?, ?)",
+                             (t.tracker, t.id, _opt_utc(until), _opt_utc(t.state_at)))
+
+    def unsnooze(self, t: Ticket) -> bool:
+        """End `t`'s snooze; False if it had none stored (one that has ended by itself still counts as stored)."""
+        with self._transaction():
+            return self.con.execute("DELETE FROM snooze WHERE tracker = ? AND id = ?", (t.tracker, t.id)).rowcount > 0
+
     def mail(self, since: datetime) -> list[Mail]:
         """Mail of `mail` folders that no rule matched, sent at or after `since`, newest first; none that is gone."""
         return self._of_kind(Kind.MAIL, since)
@@ -717,13 +762,16 @@ class Store:
         that a refold never sees half a history. Other mail goes by its own
         Date:, and so do Teams messages, except unread ones; a tag goes with
         what it tags. An announcement goes when its ticket does or when it
-        is older than `before`. Cursors stay, so pruned mail is not read again.
+        is older than `before`, and a snooze when its ticket goes or its
+        until is before `before`. Cursors stay, so pruned mail is not read again.
         """
         cut = _utc(before)
         self.con.execute("BEGIN IMMEDIATE")
         try:
             quiet = _TICKET_KEYS.format(where="last_seen < :cut")
             self.con.execute(f"DELETE FROM announced WHERE key IN ({quiet}) OR at < :cut", {"cut": cut})
+            self.con.execute("DELETE FROM snooze WHERE (tracker, id) IN (SELECT tracker, id FROM ticket"
+                             " WHERE last_seen < :cut) OR until < :cut", {"cut": cut})
             messages = self.con.execute(
                 "DELETE FROM message WHERE (tracker, ticket_id) IN"
                 " (SELECT tracker, id FROM ticket WHERE last_seen < :cut) OR (ticket_id IS NULL AND sent_at < :cut)",
