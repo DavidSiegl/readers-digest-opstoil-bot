@@ -4,8 +4,6 @@
 
 Features a fuller version could have; none is started.
 
-- **Replying.** An editor for the model's reply draft and an outbox that
-  sends it after the reader confirms, instead of the copy button.
 - **Ticket-system actions through an API.** Change a ticket in its system
   (take it over, close it) without opening its page, or look up what mail
   does not carry, with credentials per system. A rule's `actions` link to
@@ -22,6 +20,14 @@ Features a fuller version could have; none is started.
 
 ## Open issues
 
+- **A reply goes to whoever wrote last, not to Reply-To.** The window's
+  reply button addresses the From of the thread's latest mail, since
+  sync keeps no Reply-To header and does not know the reader's own
+  address (`Account.user` is the IMAP login): a reply to a mailing list's
+  or a no-reply sender's mail, or to a thread whose latest mail is the
+  reader's own (a cc to self), needs its address changed in the mail
+  client. Closed by keeping Reply-To with the mail and preferring it,
+  and by skipping mail from addresses the config names as the reader's.
 - **The reopen count reads every state mail on each refresh.**
   `Store.state_history` reads and converts every state-naming mail in the
   store, for all tickets and all time, on each `collect` (each digest and
@@ -29,14 +35,15 @@ Features a fuller version could have; none is started.
   window_days plus the state before it; the cost grows with retention
   (review 18). Closed by narrowing the query to mail since the earliest
   window's start plus each ticket's last state before it.
-- **The window's snooze and actions buttons have not run anywhere.**
-  digest/04 and outbound/02 ask for a manual run of `readers-digest gui`,
+- **The window's snooze, actions and reply buttons have not run anywhere.**
+  digest/04, outbound/02 and outbound/01 ask for a manual run of `readers-digest gui`,
   but GTK 4 and libadwaita are missing where they were written, and
   gui/window.py is omitted from coverage: the snooze MenuButton popover,
   set_create_popup_func, the Calendar date read, the snooze and unsnooze
-  button wiring, and the ticket rows' actions menu (`_actions_button`)
-  are unexercised (review 17, finding 2; review 24, R1-F2). Closed by
-  that manual run.
+  button wiring, the ticket rows' actions menu (`_actions_button`), and
+  the reply dialog with `Window.write_reply`'s xdg-email run and its
+  fallback are unexercised (review 17, finding 2; review 24, R1-F2).
+  Closed by that manual run.
 - **The window can still wait on a large sync.** Opening the state db
   takes no write lock when it is current, but SQLite's rollback journal
   makes readers wait while a writer whose changes outgrew its page cache
