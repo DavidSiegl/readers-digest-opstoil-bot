@@ -67,8 +67,11 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--from", dest="sender", default="", metavar="SENDER",
                    help="the sender: an address, or a whole From: value")
     mb = m.add_mutually_exclusive_group()
-    mb.add_argument("--body", default="", metavar="TEXT", help="the mail's body as text, for rules' body patterns")
-    mb.add_argument("--body-file", type=Path, default=None, metavar="PATH", help="read --body from PATH")
+    mb.add_argument("--body", default="", metavar="TEXT",
+                    help="the body's plain text, for rules' body patterns, which sync applies to tickets folders'"
+                         " mail only")
+    mb.add_argument("--body-file", type=Path, default=None, metavar="PATH",
+                    help="read --body from PATH, plain text (not a whole .eml)")
 
     u = sub.add_parser("unparsed", help="list the unparsed mail of tickets folders, grouped by sender and the"
                                         " start of its subjects, for writing the rules it lacks")
@@ -246,7 +249,9 @@ def review(store: Store, cfg: Config, out: Path, since: datetime | None, quiet: 
 def match(cfg: Config, subject: str, sender: str, body: str = "", body_file: Path | None = None) -> int:
     """Print what the rules read from `subject`, `sender` and `body` (or the text of `body_file`, when given).
 
-    The body is read as imap.head keeps it of a ticket mail. Returns
+    `body` is plain text, as sync takes from a mail's text or HTML part; it
+    is cut as imap.head cuts that of a tickets folder's mail, the only mail
+    whose body sync gives the rules. Returns
     EXIT_FAILED when no rule matches, or body_file cannot be read.
     """
     if body_file is not None:

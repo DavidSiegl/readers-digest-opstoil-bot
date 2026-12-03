@@ -105,11 +105,11 @@ def test_fingerprint_changes_with_what_matching_depends_on_only():
 def test_a_body_pattern_fills_in_what_the_subject_did_not_give_and_the_subject_wins():
     body = re.compile(r"^Status: (?P<state>.+)$|^Component: (?P<category>.+)$|^Title: (?P<title>.+)$",
                       re.IGNORECASE | re.MULTILINE)
-    rules = Rules([rule(body=body, state="Open")])
+    rules = Rules([rule(body=body)])
     m = rules.match("[T-1] Disk full", head="Hello\nStatus: Resolved\n")
     assert (m.title, m.state, m.category) == ("Disk full", "Resolved", None)
     m = rules.match("[T-1] Disk full", head="Title: other\nComponent: Ops")
-    assert (m.title, m.state, m.category) == ("Disk full", "Open", None)
+    assert (m.title, m.state, m.category) == ("Disk full", None, None)
 
 
 def test_a_body_group_fills_in_one_the_subject_left_out_or_empty():
@@ -129,3 +129,10 @@ def test_a_rule_matches_on_its_subject_alone_when_its_body_pattern_does_not():
 def test_a_body_pattern_must_name_a_group_it_can_fill_in():
     with pytest.raises(ValueError, match="body pattern names none"):
         Rules([rule(body=re.compile(r"Status: (?P<status>\w+)"))])
+
+
+@pytest.mark.parametrize("group, fixed", [("state", {"state": "Open"}), ("category", {"category": "Ops"})])
+def test_a_rule_cannot_fix_a_value_its_body_pattern_reads(group, fixed):
+    # A mail whose body says nothing would set the fixed value, undoing what an earlier body said.
+    with pytest.raises(ValueError, match=f"fixed {group}"):
+        Rules([rule(body=re.compile(rf"(?P<{group}>x)"), **fixed)])

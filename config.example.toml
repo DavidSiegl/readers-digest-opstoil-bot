@@ -50,9 +50,11 @@ role = "mail"
 # `body`, optional: a pattern searched in the first 2000 characters of the
 # text of a tickets folder's mail, for systems that say a ticket's new state
 # there. Its groups title, state and category (it needs one) fill in what
-# the subject's groups did not give, before the rule's fixed state or
-# category; a rule whose subject matches still matches when its body does
-# not. Start it with (?m) for ^ and $ to match at each line:
+# the subject's groups did not give; a rule whose subject matches still
+# matches when its body does not. A rule cannot also fix a state or category
+# its body reads: drop `state = "Open"` below when you add one, or a comment
+# without a status line would reopen the ticket. Start it with (?m) for ^
+# and $ to match at each line:
 #   body = '(?m)^Status: (?P<state>.+)$'
 # Try a rule with: readers-digest match "the subject" --from sender@example.com
 # (add --body "the text" or --body-file mail.txt for a body pattern)

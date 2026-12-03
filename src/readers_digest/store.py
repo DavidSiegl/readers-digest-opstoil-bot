@@ -35,8 +35,9 @@ SCHEMA = """
 -- and head (rules.Match), all NULL but kind when no rule matched. body_text
 -- is NULL when the text was not fetched or has expired; body_note then says
 -- why, unless the mail is in a tickets folder, whose text is never kept.
--- head is the start of the text of the mail as read from a tickets folder
--- (Mail.head), never expired; NULL until a tickets folder gave one.
+-- head is the start of the text of a mail stored from a tickets folder
+-- (Mail.head), never expired; NULL for mail stored from a mail folder, and
+-- until a sync fetched it.
 CREATE TABLE IF NOT EXISTS message (
     message_id TEXT PRIMARY KEY,
     account    TEXT NOT NULL,
@@ -382,7 +383,7 @@ class Store:
 
         A mail whose Message-ID is stored already is skipped, whatever
         folder it is in, except that a head it brings is kept when the
-        stored mail has none, and the mail matched again with it: so
+        stored mail, from a tickets folder, has none, and the mail matched again with it: so
         reading old mail again (sync --rescan) gives it the head that mail
         stored before heads existed lacks. Returns how many were new.
         Raises ValueError for a mail whose sent_at has no timezone.
@@ -416,17 +417,21 @@ class Store:
         return new
 
     def _add_head(self, message_id: str, head: str) -> set[tuple[str, str]]:
-        """Give stored message `message_id` `head` if it has none, and match it again.
+        """Give stored message `message_id`, stored from a tickets folder, `head` if it has none; match it again.
 
         Returns the (tracker, ticket id) of the tickets it was about before
-        and after, for refolding; none when it had a head already.
+        and after, for refolding; none when it had a head already or was
+        stored from a mail folder, whose mail keeps none (Mail.head).
         """
+        # Not UPDATE … RETURNING: that needs SQLite 3.35, newer than some
+        # distributions' Pythons link.
         r = self.con.execute(
-            "UPDATE message SET head = ? WHERE message_id = ? AND head IS NULL"
-            " RETURNING message_id, role, sender, subject, head, tracker, ticket_id",
+            "SELECT message_id, role, sender, subject, ? AS head, tracker, ticket_id FROM message"
+            " WHERE message_id = ? AND head IS NULL AND role = 'tickets'",
             (head, message_id)).fetchone()
         if r is None:
             return set()
+        self.con.execute("UPDATE message SET head = ? WHERE message_id = ?", (head, message_id))
         matched = self._match_again(r)
         return _ticket_keys((r["tracker"], r["ticket_id"]), (matched.tracker, matched.ticket_id))
 

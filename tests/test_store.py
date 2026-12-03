@@ -93,13 +93,12 @@ def test_changed_rules_rematch_stored_mail(tmp_path, cfg):
         assert s.tickets() == []
 
 
-# Jira's subjects name no state; its body's "Status:" line does.
+# Jira's subjects name no state; its body's "Status:" line does, when the mail changed it.
 JIRA_RULE = """
 [[rule]]
 name = "jira"
 tracker = "jira"
 subject = '^\\[JIRA\\] \\((?P<ticket>[A-Z]+-\\d+)\\) (?P<title>.+)$'
-state = "Open"
 """
 JIRA_BODY = "body = '(?m)^Status: (?P<state>.+)$'\n"
 
@@ -109,21 +108,38 @@ def test_a_head_outlives_expire_text_and_a_rule_change_reads_it_again(tmp_path, 
     with Store(db, make_config(JIRA_RULE).rules) as s:
         s.record([mail("[JIRA] (OPS-1) Disk full", at(1), head="Resolved by Kim\nStatus: Done", body="x")])
         assert s.expire_text(at(30)) == 1
-        assert [(t.id, t.state) for t in s.tickets()] == [("OPS-1", "Open")]
+        assert [(t.id, t.state) for t in s.tickets()] == [("OPS-1", None)]
     with Store(db, make_config(JIRA_RULE + JIRA_BODY).rules) as s:
         assert [(t.id, t.state) for t in s.tickets()] == [("OPS-1", "Done")]
+
+
+def test_a_mail_whose_body_names_no_state_leaves_the_state_a_body_gave(tmp_path):
+    with Store(tmp_path / "state.db", make_config(JIRA_RULE + JIRA_BODY).rules) as s:
+        s.record([mail("[JIRA] (OPS-1) Disk full", at(1), head="Status: Done"),
+                  mail("[JIRA] (OPS-1) Disk full", at(2), head="Kim commented: fixed?")])
+        [t] = s.tickets()
+        assert (t.state, t.state_at, t.last_seen) == ("Done", at(1), at(2))
 
 
 def test_record_gives_a_stored_mail_the_head_it_lacks_and_refolds_its_ticket(tmp_path):
     with Store(tmp_path / "state.db", make_config(JIRA_RULE + JIRA_BODY).rules) as s:
         m = mail("[JIRA] (OPS-1) Disk full", at(1))
         assert s.record([m]) == 1
-        assert [t.state for t in s.tickets()] == ["Open"]
+        assert [t.state for t in s.tickets()] == [None]
         assert s.record([replace(m, head="Status: Done")]) == 0
         assert [t.state for t in s.tickets()] == ["Done"]
         # A head once stored stays: mail read again cannot change what it said.
         s.record([replace(m, head="Status: Reopened")])
         assert [t.state for t in s.tickets()] == ["Done"]
+
+
+def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_a_mail_folder(tmp_path):
+    with Store(tmp_path / "state.db", make_config(JIRA_RULE + JIRA_BODY).rules) as s:
+        m = mail("[JIRA] (OPS-1) Disk full", at(1), mid="<1@x>", folder="INBOX")
+        s.record([m])
+        s.record([replace(m, folder="Tickets", role="tickets", head="Status: Done")])
+        assert [t.state for t in s.tickets()] == [None]
+        assert [tuple(r) for r in s.con.execute("SELECT role, head FROM message")] == [("mail", None)]
 
 
 def test_a_version_2_db_gains_heads(tmp_path, cfg):

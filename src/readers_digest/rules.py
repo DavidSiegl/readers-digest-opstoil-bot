@@ -14,7 +14,9 @@ systems that say a ticket's new state there rather than in the subject. Its
 groups `title`, `state` and `category` fill in what the subject's groups
 did not give, and a rule still matches when it does not match: the body
 only adds. A rule gives a fixed `state` or `category` for a template that
-names neither, used when neither pattern gave it. Any other named group of
+names neither, used when its subject did not give it; never for a group its
+body pattern reads, since a mail whose body says nothing would then undo
+what an earlier body said. Any other named group of
 the subject, such as a repository, can fill in the rule's `url`. Rules are
 tried in the order the config lists them; the first that matches wins.
 """
@@ -53,7 +55,8 @@ class Rule:
     sender: re.Pattern[str] | None = None
     # UPDATE or REMINDER.
     kind: Kind = Kind.UPDATE
-    # Used when neither `subject` nor `body` gave a group of that name that took part in the match.
+    # Used when `subject` has no group of that name, or the group did not take
+    # part in the match. Never set together with a `body` group of that name.
     state: str | None = None
     category: str | None = None
     # The ticket's web page, a str.format template whose fields are groups of
@@ -66,6 +69,7 @@ class Rule:
     tracker: str = ""
     # Searched in the start of the mail's body for the groups title, state and
     # category, at least one of which it names; None reads only the subject.
+    # Only mail read from a tickets folder has its body's start kept (store.Mail.head).
     body: re.Pattern[str] | None = None
 
 
@@ -95,7 +99,7 @@ class Rules:
         Raises ValueError for a rule whose subject pattern has no `ticket`
         group, whose kind is neither UPDATE nor REMINDER, whose tracker
         contains ":", whose body pattern names none of the groups title,
-        state and category, or whose url is not
+        state and category or names one the rule also fixes, or whose url is not
         a format string of plain {name} fields, {ticket} among them, each
         naming a group of the subject pattern.
         """
@@ -106,9 +110,8 @@ class Rules:
                 raise ValueError(f"rule {r.name!r}: kind must be update or reminder, not {r.kind}")
             if ":" in r.tracker:
                 raise ValueError(f"rule {r.name!r}: tracker {r.tracker!r} must not contain ':'")
-            if r.body is not None and not _BODY_GROUPS & r.body.groupindex.keys():
-                raise ValueError(f"rule {r.name!r}: body pattern names none of the groups"
-                                 f" {', '.join(sorted(_BODY_GROUPS))}")
+            if r.body is not None:
+                _check_body(r.name, r.body, r.state, r.category)
             if r.url is not None:
                 _check_url(r.name, r.url, r.subject)
         self.rules = tuple(rules)
@@ -153,6 +156,19 @@ def address(sender: str) -> str:
     A header in which parseaddr finds no address gives the whole header, stripped and lower-case.
     """
     return parseaddr(sender)[1].lower() or sender.strip().lower()
+
+
+def _check_body(rule: str, body: re.Pattern[str], state: str | None, category: str | None) -> None:
+    """Raise ValueError unless `body` is as Rules() requires of the body pattern of the rule named `rule`.
+
+    `state` and `category` are that rule's fixed values.
+    """
+    if not _BODY_GROUPS & body.groupindex.keys():
+        raise ValueError(f"rule {rule!r}: body pattern names none of the groups {', '.join(sorted(_BODY_GROUPS))}")
+    for name, fixed in (("state", state), ("category", category)):
+        if fixed is not None and name in body.groupindex:
+            raise ValueError(f"rule {rule!r}: a fixed {name} cannot go with a body pattern that reads"
+                             f" one: a mail whose body names no {name} would set it")
 
 
 def _check_url(rule: str, url: str, subject: re.Pattern[str]) -> None:
