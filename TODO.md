@@ -4,8 +4,6 @@
 
 Features a fuller version could have; none is started.
 
-- **Gone from the inbox.** Notice mail that was moved or deleted in another
-  client, and stop listing it.
 - **Replying.** An editor for the model's reply draft and an outbox that
   sends it after the reader confirms, instead of the copy button.
 - **Ticket-system actions.** Look up or change a ticket in its system (take

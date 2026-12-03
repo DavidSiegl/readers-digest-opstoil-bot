@@ -84,6 +84,12 @@ class FolderResult:
     # flags_since): headers and flags, no text. Not to be stored as new
     # mail (Store.update_flags), oldest UID first.
     flags_only: list[Mail] = field(default_factory=list)
+    # For a `mail` folder, every mail still in it, not marked \\Deleted, and
+    # sent (its Date) at or after this time is in mails or flags_only, or
+    # skipped; so one stored from the folder since then that is in neither
+    # has left it, unless its headers no longer parse. None for a
+    # `tickets` folder, whose mail is never marked gone, and on failure.
+    complete_since: datetime | None = None
 
 
 def read_password(command: tuple[str, ...], run: Callable = subprocess.run) -> str:
@@ -123,7 +129,9 @@ def fetch(
     `flags_since` (the oldest date the digest lists) that is older than
     that, only headers and flags are read, into flags_only, so that the
     flags (Mail.answered, Mail.flagged) of what the digest lists are
-    current without fetching its text again. The text of a `mail` folder's mail is
+    current without fetching its text again; and since every mail of the
+    folder in that reach is read, its result's complete_since tells which
+    stored mail has left the folder. The text of a `mail` folder's mail is
     fetched only within retention_days and under max_body_bytes; otherwise
     its body_note says why not. Of a `tickets` folder's mail, the start of
     the text is kept as its head, however old, if under max_body_bytes. A
@@ -272,7 +280,7 @@ def _fetch_folder(m: imaplib.IMAP4, a: Account, f: Folder, cursor: Cursor | None
                   flags_since: date, s: SyncSettings) -> FolderResult:
     uidvalidity = _examine(m, f)
     backfilled = cursor is None or cursor.uidvalidity != uidvalidity
-    uids, flags_uids = _to_read(m, f, None if backfilled else cursor, today, flags_since, s)
+    uids, flags_uids, complete_since = _to_read(m, f, None if backfilled else cursor, today, flags_since, s)
 
     # Headers of every mail, and which bodies to fetch. A ticket mail's head
     # is kept however old the mail, since a rule change re-reads it.
@@ -305,7 +313,7 @@ def _fetch_folder(m: imaplib.IMAP4, a: Account, f: Folder, cursor: Cursor | None
         last = max(cursor.last_uid, last or 0)
     new_cursor = None if last is None else Cursor(a.name, f.name, uidvalidity, last)
     return FolderResult(a.name, f.name, [mails[u] for u in sorted(mails)], new_cursor, backfilled, skipped,
-                        flags_only=flags_only)
+                        flags_only=flags_only, complete_since=complete_since)
 
 
 def _examine(m: imaplib.IMAP4, f: Folder) -> int:
@@ -320,26 +328,51 @@ def _examine(m: imaplib.IMAP4, f: Folder) -> int:
 
 
 def _to_read(m: imaplib.IMAP4, f: Folder, cursor: Cursor | None, today: date, flags_since: date,
-             s: SyncSettings) -> tuple[set[int], set[int]]:
-    """(The UIDs of the mail this sync reads of folder `f`, which `m` has open; those it reads only the flags of.)
+             s: SyncSettings) -> tuple[set[int], set[int], datetime | None]:
+    """(The UIDs of the mail this sync reads of folder `f`, which `m` has open; those it reads only the flags of;
+    FolderResult.complete_since.)
 
     As fetch says. `cursor` is None for a folder read from backfill_days
     back, else where its last sync stopped, of the folder's current
     UIDVALIDITY. Raises SourceError as _search does.
     """
     if cursor is None:
-        return _search(m, f, "SINCE", _imap_date(today - timedelta(days=s.backfill_days))), set()
+        since = today - timedelta(days=s.backfill_days)
+        return _search(m, f, *_since(f, since)), set(), _complete_since(f, since)
     # "n:*" always matches the highest UID, even one below n, so filter.
     newer = {u for u in _search(m, f, "UID", f"{cursor.last_uid + 1}:*") if u > cursor.last_uid}
     again = today - timedelta(days=s.overlap_days)
-    uids = newer | _search(m, f, "SINCE", _imap_date(again))
-    # SINCE compares the date of INTERNALDATE in the zone the server stamped
-    # it in (RFC 3501, 6.4.4), which may not be the reader's: a day earlier
-    # covers any zone.
-    flags_from = flags_since - timedelta(days=1)
+    uids = newer | _search(m, f, *_since(f, again))
+    # The digest lists from flags_since's local midnight, as early as 10:00
+    # UTC the day before (UTC+14); complete_since is noon UTC of the day
+    # searched from, so two days before flags_since keeps it no later.
+    flags_from = flags_since - timedelta(days=2)
     if f.role is not Role.MAIL or flags_from >= again:
-        return uids, set()
-    return uids, _search(m, f, "SINCE", _imap_date(flags_from)) - uids
+        return uids, set(), _complete_since(f, again)
+    return uids, _search(m, f, *_since(f, flags_from)) - uids, _complete_since(f, flags_from)
+
+
+def _since(f: Folder, d: date) -> tuple[str, ...]:
+    """The SEARCH criteria for the mail of folder `f` that _to_read reads from date `d` on.
+
+    That is mail that arrived on or after `d` (SINCE); of a mail folder,
+    also mail whose Date header names `d` or later (SENTSINCE), so that
+    what FolderResult.complete_since says holds of mail whose Date is
+    long after its arrival.
+    """
+    if f.role is not Role.MAIL:
+        return ("SINCE", _imap_date(d))
+    return ("OR", "SINCE", _imap_date(d), "SENTSINCE", _imap_date(d))
+
+
+def _complete_since(f: Folder, searched_from: date) -> datetime | None:
+    """FolderResult.complete_since of folder `f` when its earliest _since search was from `searched_from`."""
+    if f.role is not Role.MAIL:
+        return None
+    # SENTSINCE compares the date of the Date header in the sender's zone
+    # (RFC 3501, 6.4.4), as far as 12 hours behind UTC: a Date from noon
+    # UTC on is on `searched_from` or later in every such zone.
+    return datetime.combine(searched_from, time(12), UTC)
 
 
 def _with_bodies(m: imaplib.IMAP4, f: Folder, mails: dict[int, Mail], s: SyncSettings) -> dict[int, Mail]:
@@ -409,6 +442,14 @@ def _why_no_body(mail: Mail, size: int | None, keep_text_from: datetime | None, 
 
 
 def _search(m: imaplib.IMAP4, f: Folder, *criteria: str) -> set[int]:
+    """The UIDs of the mail matching the SEARCH `criteria` in folder `f`, which `m` has open.
+
+    Of a mail folder, mail marked \\Deleted is left out: another client
+    has deleted it, though not yet expunged it. Raises SourceError when
+    the server refuses the search or answers oddly.
+    """
+    if f.role is Role.MAIL:
+        criteria = ("NOT", "DELETED", *criteria)
     typ, data = m.uid("SEARCH", *criteria)
     require_ok(typ, data, f"UID SEARCH {' '.join(criteria)} in {f.name}")
     try:

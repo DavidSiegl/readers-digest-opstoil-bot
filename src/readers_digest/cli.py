@@ -166,27 +166,17 @@ def sync(store: Store, cfg: Config, rescan: bool = False) -> int:
     banner.
     """
     now = datetime.now(UTC)
-    failures = []
     try:
-        for a in cfg.accounts:
-            try:
-                password = imap.read_password(a.password_command)
-                results = imap.fetch(a, password, {f.name: None if rescan else store.cursor(a.name, f.name)
-                                                   for f in a.folders}, date.today(),
-                                     previous_working_day(now).date(), cfg.sync)
-            except SourceError as e:
-                failures.append(f"{a.name}: {e}")
-                continue
-            for r in results:
-                if r.failure is not None:
-                    failures.append(f"{r.account}/{r.folder}: {r.failure}")
-                    continue
-                new = store.record(r.mails, r.cursor)
-                store.update_flags(r.flags_only)
-                for why in r.skipped:
-                    print(f"readers-digest: skipped {why}", file=sys.stderr)
-                how = f"backfill of {cfg.sync.backfill_days} days" if r.backfilled else "incremental"
-                print(f"{r.account}/{r.folder}: {new} new ({len(r.mails)} read, {how}, {len(r.skipped)} skipped)")
+        read, failures = _read_mail(store, cfg, rescan, now)
+        # Every folder's gone mail is marked before any folder's mail is
+        # recorded: a mail moved between two mail folders is then gone from
+        # the one it left when the other's read adopts it (Store.record),
+        # whichever folder or account was read first.
+        for r in read:
+            if r.complete_since is not None:
+                store.mark_gone(r.account, r.folder, r.complete_since, [m.message_id for m in r.mails + r.flags_only])
+        for r in read:
+            _record_folder(store, r, cfg.sync.backfill_days)
     except Exception as e:
         # Not a source failure, so it surfaces with its traceback, but the
         # digest still learns that this sync did not happen.
@@ -199,6 +189,40 @@ def sync(store: Store, cfg: Config, rescan: bool = False) -> int:
         return EXIT_FAILED
     store.mark_ok(Source.MAIL, now)
     return EXIT_OK
+
+
+def _read_mail(store: Store, cfg: Config, rescan: bool,
+               now: datetime) -> tuple[list[imap.FolderResult], list[str]]:
+    """(What sync reads, at `now`, of each folder of each account that did not fail; a line per failure.)
+
+    With rescan, as sync says. Raises what imap.fetch raises other than SourceError.
+    """
+    read, failures = [], []
+    for a in cfg.accounts:
+        try:
+            password = imap.read_password(a.password_command)
+            results = imap.fetch(a, password, {f.name: None if rescan else store.cursor(a.name, f.name)
+                                               for f in a.folders}, date.today(),
+                                 previous_working_day(now).date(), cfg.sync)
+        except SourceError as e:
+            failures.append(f"{a.name}: {e}")
+            continue
+        for r in results:
+            if r.failure is not None:
+                failures.append(f"{r.account}/{r.folder}: {r.failure}")
+            else:
+                read.append(r)
+    return read, failures
+
+
+def _record_folder(store: Store, r: imap.FolderResult, backfill_days: int) -> None:
+    """Store what sync read of one folder, `r`, which did not fail, and say what it was on stdout and stderr."""
+    new = store.record(r.mails, r.cursor)
+    store.update_flags(r.flags_only)
+    for why in r.skipped:
+        print(f"readers-digest: skipped {why}", file=sys.stderr)
+    how = f"backfill of {backfill_days} days" if r.backfilled else "incremental"
+    print(f"{r.account}/{r.folder}: {new} new ({len(r.mails)} read, {how}, {len(r.skipped)} skipped)")
 
 
 def show(store: Store, cfg: Config, out: Path, since: datetime | None, focus_only: bool, notify_: bool,

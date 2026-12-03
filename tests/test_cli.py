@@ -212,6 +212,31 @@ def test_sync_stores_the_folders_it_read_and_reports_the_one_it_could_not(store,
     assert "work/Tickets" in capsys.readouterr().err
 
 
+def test_sync_marks_gone_the_mail_a_mail_folder_no_longer_holds(store, cfg, monkeypatch):
+    from readers_digest import imap
+
+    there, flags, deleted = (mail(s, at(3), f"<{s}@x>", folder="INBOX") for s in ("there", "flags", "deleted"))
+    store.record([there, flags, deleted])
+    read = imap.FolderResult("work", "INBOX", [there], None, False, flags_only=[flags], complete_since=at(2))
+    monkeypatch.setattr(imap, "read_password", lambda c: "pw")
+    monkeypatch.setattr(imap, "fetch", lambda *a, **k: [read])
+    assert cli.sync(store, cfg) == 0
+    assert {m.message_id for m in store.mail(at(1))} == {"<there@x>", "<flags@x>"}
+
+
+def test_sync_keeps_listing_a_mail_moved_to_a_mail_folder_read_before_the_one_it_left(store, cfg, monkeypatch):
+    from readers_digest import imap
+
+    moved = mail("moved", at(3), "<moved@x>", folder="INBOX")
+    store.record([moved])
+    later = imap.FolderResult("work", "Later", [replace(moved, folder="Later")], None, False, complete_since=at(2))
+    inbox = imap.FolderResult("work", "INBOX", [], None, False, complete_since=at(2))
+    monkeypatch.setattr(imap, "read_password", lambda c: "pw")
+    monkeypatch.setattr(imap, "fetch", lambda *a, **k: [later, inbox])
+    assert cli.sync(store, cfg) == 0
+    assert [(m.message_id, m.folder) for m in store.mail(at(1))] == [("<moved@x>", "Later")]
+
+
 def test_sync_reads_flags_since_the_previous_working_day(store, cfg, monkeypatch):
     from readers_digest import imap
 

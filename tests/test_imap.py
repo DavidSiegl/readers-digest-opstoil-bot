@@ -4,12 +4,13 @@ Every fetch in these tests also checks that only read-only commands went out
 and that the session ended with LOGOUT (see `run`).
 """
 
+import email
 import imaplib
 import re
 import subprocess
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
-from email.utils import format_datetime
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from email.utils import format_datetime, parsedate_to_datetime
 
 import pytest
 
@@ -46,6 +47,12 @@ def msg(days_ago: int, subject: str = "hi", **kw) -> tuple[date, bytes]:
     """A mailbox entry (internal date, raw message) sent `days_ago` days before TODAY at 10:00 UTC."""
     sent = datetime.combine(TODAY - timedelta(days=days_ago), datetime.min.time(), UTC).replace(hour=10)
     return sent.date(), raw_mail(subject, sent, **kw)
+
+
+def sent_date(raw: bytes) -> date:
+    """The date a raw message's Date header names, in the header's own zone."""
+    head = email.message_from_bytes(raw)
+    return parsedate_to_datetime(head["Date"]).date()
 
 
 def unquote(s: str) -> str:
@@ -139,17 +146,38 @@ class FakeServer:
         return [*(f'LIST (\\HasNoChildren) "/" {q}' for q in quoted), "OK LIST completed"]
 
     def _uid_search(self, cmd):
-        _, _, key, arg = cmd.split(" ")
-        if key == "UID":
-            lo = int(arg.split(":")[0])
-            hits = [u for u in self.messages if u >= lo]
-            if not hits and self.messages:
-                hits = [max(self.messages)]  # RFC 3501: "*" is the highest UID, even below lo
-        else:
-            d, mon, y = arg.split("-")
-            since = date(int(y), MONTHS.index(mon) + 1, int(d))
-            hits = [u for u, (when, _) in self.messages.items() if when >= since]
+        tokens = cmd.split(" ")[2:]
+        keys = []
+        while tokens:
+            keys.append(self._search_key(tokens))
+        hits = [u for u in self.messages if all(k(u) for k in keys)]
+        lo = [int(t.split(":")[0]) for t in cmd.split(" ")[2:] if ":" in t]
+        if lo and not hits and self.messages and keys == [keys[0]]:
+            hits = [max(self.messages)]  # RFC 3501: "*" is the highest UID, even below lo
         return [("SEARCH " + " ".join(map(str, sorted(hits)))).rstrip(), "OK SEARCH completed"]
+
+    def _search_key(self, tokens):
+        """The search key `tokens` starts with, taken off it, as a predicate on a UID of the open folder."""
+        key = tokens.pop(0)
+        if key == "OR":
+            a, b = self._search_key(tokens), self._search_key(tokens)
+            return lambda u: a(u) or b(u)
+        if key == "NOT":
+            a = self._search_key(tokens)
+            return lambda u: not a(u)
+        if key == "DELETED":
+            return lambda u: "\\deleted" in self.flags.get((self.folder, u), "").lower()
+        if key == "UID":
+            lo = int(tokens.pop(0).split(":")[0])
+            return lambda u: u >= lo
+        d, mon, y = tokens.pop(0).split("-")
+        since = date(int(y), MONTHS.index(mon) + 1, int(d))
+        if key == "SINCE":
+            return lambda u: self.messages[u][0] >= since
+        if key == "SENTSINCE":
+            # The Date header's own date, its time and zone disregarded (RFC 3501, 6.4.4).
+            return lambda u: sent_date(self.messages[u][1]) >= since
+        raise AssertionError(f"unexpected search key {key}")
 
     def _uid_fetch(self, cmd):
         _, _, uid_set, items = cmd.split(" ", 3)
@@ -387,26 +415,78 @@ def test_answered_and_flagged_are_read_from_the_flags(cfg):
     assert [(m.answered, m.flagged) for m in mails] == [(True, False), (False, True), (False, False)]
 
 
-def test_a_mail_folder_reads_the_flags_of_its_older_mail_since_a_day_before_flags_since(cfg):
+def mail_since(days_ago):
+    """A mail folder's search for what arrived or was sent since `days_ago` days before TODAY."""
+    return f"UID SEARCH NOT DELETED OR SINCE {imap_date(days_ago)} SENTSINCE {imap_date(days_ago)}"
+
+
+def test_a_mail_folder_reads_the_flags_of_its_older_mail_since_two_days_before_flags_since(cfg):
     o = cfg.sync.overlap_days
-    inbox = {1: msg(o + 4, mid="<old@x>"), 2: msg(o + 3, mid="<reach@x>"), 3: msg(o, mid="<overlap@x>")}
-    server = FakeServer({"INBOX": inbox, "Tickets": {1: msg(o + 3, mid="<t@x>")}}, flags={("INBOX", 2): "\\Answered"})
+    inbox = {1: msg(o + 5, mid="<old@x>"), 2: msg(o + 4, mid="<reach@x>"), 3: msg(o, mid="<overlap@x>")}
+    server = FakeServer({"INBOX": inbox, "Tickets": {1: msg(o + 4, mid="<t@x>")}}, flags={("INBOX", 2): "\\Answered"})
     cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
-    # A day's margin: SINCE compares INTERNALDATE's date in the server's zone, not the reader's.
     r = by_folder(run(server, cfg, cursors, flags_since=TODAY - timedelta(days=o + 2)))
     assert [c for c in searches(server) if "SINCE" in c] == [
-        f"UID SEARCH SINCE {imap_date(o)}", f"UID SEARCH SINCE {imap_date(o)}", f"UID SEARCH SINCE {imap_date(o + 3)}"]
+        f"UID SEARCH SINCE {imap_date(o)}", mail_since(o), mail_since(o + 4)]
     assert [m.message_id for m in r["INBOX"].mails] == ["<overlap@x>"]
     assert [(m.message_id, m.answered, m.body_text) for m in r["INBOX"].flags_only] == [("<reach@x>", True, None)]
     assert fetched(server, imap.BODY_ITEMS)[-1] == "3"
     assert r["Tickets"].flags_only == [] and r["INBOX"].cursor == Cursor("work", "INBOX", 7, 5)
 
 
+def test_a_mail_folder_is_complete_since_noon_utc_of_its_earliest_search(cfg):
+    def start(days_ago):
+        """Noon UTC of the date `days_ago` days before TODAY."""
+        return datetime.combine(TODAY - timedelta(days=days_ago), time(12), UTC)
+
+    o = cfg.sync.overlap_days
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    reach = by_folder(run(FakeServer(), cfg, cursors, flags_since=TODAY - timedelta(days=o + 2)))
+    assert reach["INBOX"].complete_since == start(o + 4)  # the flags search, two days before flags_since
+    overlap = by_folder(run(FakeServer(), cfg, cursors))
+    assert overlap["INBOX"].complete_since == start(o)
+    backfill = by_folder(run(FakeServer(), cfg))
+    assert backfill["INBOX"].complete_since == start(cfg.sync.backfill_days)
+    assert reach["Tickets"].complete_since is overlap["Tickets"].complete_since is None
+
+
 def test_flags_since_within_the_overlap_adds_no_search(cfg):
     server = FakeServer()
     cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
-    run(server, cfg, cursors, flags_since=TODAY - timedelta(days=cfg.sync.overlap_days - 1))
-    assert [c for c in searches(server) if "SINCE" in c] == [f"UID SEARCH SINCE {imap_date(cfg.sync.overlap_days)}"] * 2
+    o = cfg.sync.overlap_days
+    run(server, cfg, cursors, flags_since=TODAY - timedelta(days=o - 2))
+    assert [c for c in searches(server) if "SINCE" in c] == [f"UID SEARCH SINCE {imap_date(o)}", mail_since(o)]
+
+
+@pytest.mark.parametrize("flags_back", [0, 3, 10])
+def test_a_mail_folder_is_complete_since_before_the_digest_starts_in_any_zone(cfg, flags_back):
+    # The digest lists from flags_since's local midnight; the earliest zone is 14 hours ahead of UTC.
+    flags_since = TODAY - timedelta(days=flags_back)
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    r = by_folder(run(FakeServer(), cfg, cursors, flags_since=flags_since))["INBOX"]
+    assert r.complete_since <= datetime.combine(flags_since, time(0), timezone(timedelta(hours=14)))
+
+
+def test_a_mail_sent_within_the_reach_is_read_however_old_its_internaldate(cfg):
+    # A sender's clock far ahead: its Date is in the reach, its INTERNALDATE long before.
+    flags_since = TODAY - timedelta(days=cfg.sync.overlap_days + 2)
+    sent = datetime.combine(flags_since, time(10), UTC)
+    server = FakeServer({"INBOX": {1: (TODAY - timedelta(days=40), raw_mail("hi", sent, mid="<ahead@x>"))}})
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    r = by_folder(run(server, cfg, cursors, flags_since=flags_since))["INBOX"]
+    assert [m.message_id for m in r.mails + r.flags_only] == ["<ahead@x>"]
+    assert r.complete_since <= sent
+
+
+def test_a_mail_folder_leaves_out_mail_marked_deleted(cfg):
+    o = cfg.sync.overlap_days
+    inbox = {1: msg(o + 1, mid="<reach@x>"), 2: msg(1, mid="<overlap@x>"), 6: msg(0, mid="<new@x>")}
+    flags = {("INBOX", u): "\\Seen \\Deleted" for u in inbox} | {("Tickets", 6): "\\Deleted"}
+    server = FakeServer({"INBOX": inbox, "Tickets": {6: msg(0)}}, flags=flags)
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    r = by_folder(run(server, cfg, cursors, flags_since=TODAY - timedelta(days=o + 2)))
+    assert r["INBOX"].mails == r["INBOX"].flags_only == []
+    assert len(r["Tickets"].mails) == 1  # a tickets folder reads what it always read
 
 
 def test_a_mail_without_message_id_gets_a_stable_synthetic_one(cfg):

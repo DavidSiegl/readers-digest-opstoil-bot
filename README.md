@@ -252,7 +252,9 @@ summary, and, for mail to you, a reply draft. The digest and the window
 group mail by these tags, and by the flags your mail client sets: mail you
 have answered there is no longer listed as for you, and mail you flagged
 is, whatever its tag; the window marks both. Each sync reads the flags of
-the mail since the previous working day again, without its text. Entries
+the mail since the previous working day again, without its text, and mail
+you have deleted in another client since then, or moved to a folder that
+is not a `mail` folder, is no longer listed; moved back, it is again. Entries
 go to the command in batches; when it fails part way, `review.md` holds
 the batches it answered, `review` exits 1, and the rest wait for the next
 run.
