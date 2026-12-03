@@ -385,6 +385,14 @@ class Store:
         )
         return [_mail(r) for r in rows]
 
+    def unparsed_mail(self, since: datetime | None = None) -> list[Mail]:
+        """Mail of tickets folders that no rule matched, sent at or after `since` (all when None), newest first."""
+        rows = self.con.execute(
+            "SELECT * FROM message WHERE kind = ? AND sent_at >= ? ORDER BY sent_at DESC, message_id",
+            (Kind.UNPARSED.value, "" if since is None else _utc(since)),
+        )
+        return [_mail(r) for r in rows]
+
     def unparsed(self, limit: int) -> tuple[int, list[str]]:
         """(how many mails of tickets folders no rule matched, the subjects of the newest `limit` of them)."""
         n = self.con.execute("SELECT count(*) FROM message WHERE kind = ?", (Kind.UNPARSED.value,)).fetchone()[0]

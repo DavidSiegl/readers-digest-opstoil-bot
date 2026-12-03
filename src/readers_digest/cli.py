@@ -15,6 +15,7 @@ from pathlib import Path
 from readers_digest import ARCHIVE, EXIT_FAILED, EXIT_OK, __version__, failure_line, imap, lock, notify, write_private
 from readers_digest import config as config_
 from readers_digest import review as review_
+from readers_digest import unparsed as unparsed_
 from readers_digest.config import Config, ConfigError
 from readers_digest.digest import collect, format_digest, previous_working_day
 from readers_digest.imap import SourceError
@@ -66,6 +67,11 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--from", dest="sender", default="", metavar="SENDER",
                    help="the sender: an address, or a whole From: value")
 
+    u = sub.add_parser("unparsed", help="list the unparsed mail of tickets folders, grouped by sender and the"
+                                        " start of its subjects, for writing the rules it lacks")
+    u.add_argument("--days", type=int, default=None, metavar="N", help="only mail of the last N days (default: all"
+                                                                       " the state db holds)")
+
     pr = sub.add_parser("prune", help="delete what has been quiet for N days from the state db, then shrink it")
     pr.add_argument("--days", type=int, required=True, metavar="N",
                     help="at least [sync] backfill_days, or sync --rescan would store it again")
@@ -99,22 +105,29 @@ def main(argv: list[str] | None = None) -> int:
         return teams_cmds.profile_command(args.command, db, cfg.teams)
 
     with Store(db, cfg.rules) as store:
-        if args.command == "sync":
-            def sync_all() -> int:
-                code = sync(store, cfg, args.rescan)
-                if cfg.teams.enabled and not args.no_teams:
-                    code = max(code, teams_cmds.sync(store, db, cfg.teams))
-                store.expire_text(datetime.now(UTC) - timedelta(days=cfg.sync.retention_days))
-                return code
+        return _store_command(args, cfg, db, store)
 
-            return _locked("sync", SYNC_WAIT_S, sync_all)
-        if args.command == "show":
-            return show(store, cfg, db.parent / "digest.md", args.since, not args.all, args.notify, args.quiet)
-        if args.command == "review":
-            # Two reviews at once would send the same mail to the model twice.
-            return _locked("review", REVIEW_WAIT_S,
-                           lambda: review(store, cfg, db.parent / "review.md", args.since, args.quiet))
-        return prune(store, args.days, args.dry_run)
+
+def _store_command(args: argparse.Namespace, cfg: Config, db: Path, store: Store) -> int:
+    """Run args.command, one of the commands that work on the state db at `db`, open as `store`; its exit status."""
+    if args.command == "sync":
+        def sync_all() -> int:
+            code = sync(store, cfg, args.rescan)
+            if cfg.teams.enabled and not args.no_teams:
+                code = max(code, teams_cmds.sync(store, db, cfg.teams))
+            store.expire_text(datetime.now(UTC) - timedelta(days=cfg.sync.retention_days))
+            return code
+
+        return _locked("sync", SYNC_WAIT_S, sync_all)
+    if args.command == "show":
+        return show(store, cfg, db.parent / "digest.md", args.since, not args.all, args.notify, args.quiet)
+    if args.command == "review":
+        # Two reviews at once would send the same mail to the model twice.
+        return _locked("review", REVIEW_WAIT_S,
+                       lambda: review(store, cfg, db.parent / "review.md", args.since, args.quiet))
+    if args.command == "unparsed":
+        return unparsed(store, args.days)
+    return prune(store, args.days, args.dry_run)
 
 
 def _locked(name: str, wait_s: float, run: Callable[[], int]) -> int:
@@ -235,6 +248,29 @@ def match(cfg: Config, subject: str, sender: str) -> int:
           f"state:    {m.state}\ncategory: {m.category}")
     if url := cfg.rules.url(m.rule, m.ticket):
         print(f"url:      {url}")
+    return EXIT_OK
+
+
+# Example subjects `unparsed` prints per group.
+UNPARSED_EXAMPLES = 2
+
+
+def unparsed(store: Store, days: int | None) -> int:
+    """Print the unparsed mail of tickets folders as unparsed.group groups it, of the last `days` days or all."""
+    since = None if days is None else _now() - timedelta(days=days)
+    groups = unparsed_.group(store.unparsed_mail(since))
+    if not groups:
+        print("no unparsed mail" + ("" if days is None else f" in the last {days} days"))
+        return EXIT_OK
+    sender = None
+    for g in groups:
+        if g.sender != sender:
+            sender = g.sender
+            n = sum(len(h.subjects) for h in groups if h.sender == sender)
+            print(f"{sender or '(no sender)'}: {n} mail{'s' if n != 1 else ''}")
+        print(f"  {len(g.subjects)}  {g.prefix or '(no subject)'}")
+        for s in g.subjects[:UNPARSED_EXAMPLES]:
+            print(f"       {s or '(no subject)'}")
     return EXIT_OK
 
 

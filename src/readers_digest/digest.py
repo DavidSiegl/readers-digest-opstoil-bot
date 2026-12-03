@@ -183,7 +183,8 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
         out.append(f"Not shown: {d.hidden} open ticket{'s' if d.hidden != 1 else ''} with no mail in the last "
                    f"{d.settings.window_days} days")
     if d.unparsed_subjects:
-        out += ["", "Newest unparsed subjects (a rule may be missing; try `readers-digest match`):", ""]
+        out += ["", "Newest unparsed subjects (a rule may be missing; `readers-digest unparsed` groups them all,"
+                " `readers-digest match` tries a rule):", ""]
         out += [f"- {md(s) or '(no subject)'}" for s in d.unparsed_subjects]
     out.append("")
     return "\n".join(out)
