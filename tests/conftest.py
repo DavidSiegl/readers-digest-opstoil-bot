@@ -1,12 +1,14 @@
 """Shared test data: a config with one account, a tickets and a mail folder, and two rules."""
 
 import tomllib
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 
 from readers_digest import config
-from readers_digest.store import Mail, Store
+from readers_digest.digest import threads
+from readers_digest.store import Mail, Store, Tag
 
 CONFIG = r'''
 [[account]]
@@ -54,6 +56,34 @@ def mail(subject: str, sent: datetime, mid: str | None = None, folder: str = "Ti
     role = "tickets" if folder == "Tickets" else "mail"
     return Mail(mid or f"<{subject}|{sent.isoformat()}@test>", "work", folder, role, sent, sender, subject, body,
                 head=head)
+
+
+def thread(n: int, first: int = 1, root: str = "<t0@x>", subject: str = "Plan") -> list[Mail]:
+    """`n` mails of one thread in INBOX, the first on day `first` at 10:00 and one a day after, as sync reads them.
+
+    The first is `root` with `subject`, from ann@example.com; each other one,
+    <t1@x>, <t2@x> and so on, answers it ("Re: …", References `root`), from
+    bob@example.com, with the body "reply k".
+    """
+    out = [mail(subject, at(first), root, folder="INBOX", sender="ann@example.com", body="the plan")]
+    for k in range(1, n):
+        out.append(replace(mail(f"Re: {subject}", at(first + k), f"<t{k}@x>", folder="INBOX",
+                                sender="bob@example.com", body=f"reply {k}"), in_reply_to=root, references=(root,)))
+    return out
+
+
+def mail_key(root: str, folder: str = "INBOX") -> str:
+    """The Thread.key of the thread in `folder` that starts with the mail `root`."""
+    return f"mail:work:{folder}:{root}"
+
+
+def tag_thread(store: Store, mails: list[Mail], act: str, kind: str, summary: str = "",
+               draft: str | None = None) -> str:
+    """Store a tag for the one thread `mails` make, as a review that read them all would; its key."""
+    [x] = threads(mails)
+    store.record_tags([Tag(x.key, act, kind, summary, draft)], x.latest.sent_at,
+                      {x.key: [m.message_id for m in x.mails]})
+    return x.key
 
 
 @pytest.fixture

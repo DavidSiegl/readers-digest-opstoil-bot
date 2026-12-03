@@ -5,7 +5,7 @@ passes `now` and `since`, so the same state always renders the same text.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, tzinfo
 from email.utils import parseaddr
@@ -21,6 +21,64 @@ UNPARSED_SHOWN = 5
 MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]<>])")
 # A Teams message's text shown on one line, before "…".
 SAID_WIDTH = 120
+
+
+@dataclass(frozen=True)
+class Thread:
+    """Mail of one folder that shares a Mail.thread_id: what the digest, the window and the review list as one."""
+
+    # Oldest first; never empty. Only the mail the caller had: the digest's
+    # is sent at or after its `since`.
+    mails: tuple[Mail, ...]
+
+    @property
+    def latest(self) -> Mail:
+        return self.mails[-1]
+
+    @property
+    def key(self) -> str:
+        """Names the thread, whatever mail it gains: the key of its review tag, and of its row in the window."""
+        return f"mail:{self.latest.account}:{self.latest.folder}:{self.latest.thread_id}"
+
+    @property
+    def subject(self) -> str:
+        """The subject of its oldest mail, which its replies repeat with "Re:" and the like."""
+        return self.mails[0].subject
+
+    @property
+    def flagged(self) -> bool:
+        """The reader flagged any of its mail."""
+        return any(m.flagged for m in self.mails)
+
+    @property
+    def answered(self) -> bool:
+        """The reader answered its latest mail: a mail after their answer makes it unanswered again."""
+        return self.latest.answered
+
+
+def threads(mails: Iterable[Mail]) -> list[Thread]:
+    """`mails` as threads, by account, folder and Mail.thread_id; the thread with the newest latest mail first.
+
+    A thread's mails are ordered by sent_at, then Message-ID.
+    """
+    by_thread: dict[tuple[str, str, str], list[Mail]] = {}
+    for m in sorted(mails, key=lambda m: (m.sent_at, m.message_id)):
+        by_thread.setdefault((m.account, m.folder, m.thread_id), []).append(m)
+    out = [Thread(tuple(ms)) for ms in by_thread.values()]
+    return sorted(out, key=lambda x: (x.latest.sent_at, x.key), reverse=True)
+
+
+def current_tags(store: Store, mail_threads: Iterable[Thread]) -> dict[str, Tag]:
+    """The store's tags, by key, less those of `mail_threads` holding mail their tag was not made from.
+
+    A mail thread's tag stands only while every mail of the thread was read
+    by the review that made it (Store.reviewed_mail): a mail that arrived
+    since, whatever its Date:, or one moved in from another folder, has the
+    thread reviewed again, and it shows as not reviewed until then.
+    """
+    reviewed = store.reviewed_mail()
+    stale = {x.key for x in mail_threads if any(reviewed.get(m.message_id) != x.key for m in x.mails)}
+    return {k: t for k, t in store.tags().items() if k not in stale}
 
 
 @dataclass(frozen=True)
@@ -46,11 +104,13 @@ class Digest:
     closed: list[Ticket]
     # How many open tickets are left out for having no mail within window_days.
     hidden: int
-    # (account, folder, its unmatched mail sent at or after `since`, newest
-    # first), for every `mail` folder in config order, empty ones included.
-    mail: list[tuple[str, str, list[Mail]]]
-    # The review's tag of each reviewed mail (by Message-ID) and Teams
-    # conversation (by teams.chat.review_key).
+    # (account, folder, the threads of its unmatched mail sent at or after
+    # `since`, as threads() orders them), for every `mail` folder in config
+    # order, empty ones included.
+    mail: list[tuple[str, str, list[Thread]]]
+    # The review's tag of each reviewed mail thread (by Thread.key; see
+    # current_tags for when a new mail takes it away) and
+    # Teams conversation (by teams.chat.review_key).
     tags: dict[str, Tag]
     mail_runs: LastRuns
     # Teams is read at all: its section is shown only then.
@@ -80,7 +140,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
     stale_before = now - timedelta(days=s.stale_days)
     closed = sorted((t for t in tickets if s.is_closed(t.state) and closed_at(t) >= since),
                     key=lambda t: (closed_at(t), t.id, t.tracker))
-    mails = store.mail(since)
+    mail_threads = threads(store.mail(since))
     convs, msgs = store.teams() if cfg.teams.enabled else ([], [])
     by_conv: dict[str, list[Message]] = {}
     for m in msgs:
@@ -97,8 +157,9 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         stale=sorted((t for t in open_ if t.last_seen <= stale_before), key=lambda t: (t.last_seen, t.id, t.tracker)),
         closed=closed,
         hidden=len(all_open) - len(open_),
-        mail=[(a, f, [m for m in mails if (m.account, m.folder) == (a, f)]) for a, f in cfg.mailboxes()],
-        tags=store.tags(),
+        mail=[(a, f, [x for x in mail_threads if (x.latest.account, x.latest.folder) == (a, f)])
+              for a, f in cfg.mailboxes()],
+        tags=current_tags(store, mail_threads),
         mail_runs=store.last_runs(Source.MAIL),
         teams_enabled=cfg.teams.enabled,
         teams_runs=store.last_runs(Source.TEAMS),
@@ -120,21 +181,21 @@ def closed_at(t: Ticket) -> datetime:
     return t.state_at or t.last_seen
 
 
-def mail_group(m: Mail, tag: Tag | None) -> int:
-    """Where mail `m`, reviewed as `tag` (None: not yet), is listed.
+def mail_group(x: Thread, tag: Tag | None) -> int:
+    """Where mail thread `x`, reviewed as `tag` (None: not yet), is listed.
 
-    0 for the reader to act on: flagged mail, and mail tagged for them that
-    they have not answered; 1 the rest, unreviewed included; 2 FYI and noise.
-    Group 2 is listed like the others, never only counted: the tag comes from
-    a model reading text other people wrote, so a mail could ask to be tagged
-    noise, and must not vanish from the digest by doing so.
+    0 for the reader to act on: flagged threads, and threads tagged for them
+    that they have not answered; 1 the rest, unreviewed included; 2 FYI and
+    noise. Group 2 is listed like the others, never only counted: the tag
+    comes from a model reading text other people wrote, so a mail could ask
+    to be tagged noise, and must not vanish from the digest by doing so.
     """
-    if m.flagged:
+    if x.flagged:
         return 0
     if tag is None:
         return 1
     if tag.act == "me":
-        return 1 if m.answered else 0
+        return 1 if x.answered else 0
     return 2 if tag.act == "nobody" and tag.kind in ("fyi", "noise") else 1
 
 
@@ -162,14 +223,14 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
              [f"{_short_line(x, d)} · last mail {age(d.now - x.last_seen)} ago" for x in d.stale])
     _section(out, f"Closed since {t(d.since)}", [_short_line(x, d) for x in d.closed])
 
-    for account, folder, mails in d.mail:
-        groups = [[m for m in mails if mail_group(m, d.tags.get(m.message_id)) == g] for g in range(3)]
-        lines = [_mail_line(m, d, t) for m in groups[0] + groups[1]]
+    for account, folder, in_folder in d.mail:
+        groups = [[x for x in in_folder if mail_group(x, d.tags.get(x.key)) == g] for g in range(3)]
+        lines = [_mail_line(x, d, t) for x in groups[0] + groups[1]]
         if groups[2]:
             lines += [""] if lines else []
             lines += [f"FYI / noise ({len(groups[2])}):", ""]
-            lines += [_mail_line(m, d, t) for m in groups[2]]
-        _section(out, f"New mail in {md(account)}/{md(folder)} since {t(d.since)}", lines, len(mails))
+            lines += [_mail_line(x, d, t) for x in groups[2]]
+        _section(out, f"New mail in {md(account)}/{md(folder)} since {t(d.since)}", lines, len(in_folder))
 
     # Only once Teams has been read: "None" would be a claim before then.
     if d.teams_enabled and d.teams_runs.last_ok_at:
@@ -251,9 +312,12 @@ def _short_line(x: Ticket, d: Digest) -> str:
            f"{md(x.state or '') or 'state unknown'}"
 
 
-def _mail_line(m: Mail, d: Digest, t: Callable[[datetime], str]) -> str:
-    tag = d.tags.get(m.message_id)
-    line = f"- {t(m.sent_at)} · {_tag_text(tag)}{md(sender_name(m.sender))} · {md(m.subject) or '(no subject)'}"
+def _mail_line(x: Thread, d: Digest, t: Callable[[datetime], str]) -> str:
+    tag, latest = d.tags.get(x.key), x.latest
+    line = (f"- {t(latest.sent_at)} · {_tag_text(tag)}{md(sender_name(latest.sender))}"
+            f" · {md(x.subject) or '(no subject)'}")
+    if len(x.mails) > 1:
+        line += f" · {len(x.mails)} mails"
     return line + (f"\n  - {md(tag.summary)}" if tag and tag.summary else "")
 
 

@@ -180,6 +180,10 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 ADDED_COLUMNS = {6: ("gone",), 5: ("answered", "flagged"), 4: ("in_reply_to", "refs", "thread_id"), 3: ("head",)}
 
 
+# The tables each schema version added, newest first.
+ADDED_TABLES = {7: ("reviewed_mail",)}
+
+
 def downgrade(db, version: int) -> None:
     """Make the db at `db`, of SCHEMA_VERSION, one of `version` (at least 2) holding the same mail."""
     con = sqlite3.connect(db)
@@ -187,9 +191,24 @@ def downgrade(db, version: int) -> None:
         if v > version:
             for c in columns:
                 con.execute(f"ALTER TABLE message DROP COLUMN {c}")
+    for v, tables in ADDED_TABLES.items():
+        if v > version:
+            for t in tables:
+                con.execute(f"DROP TABLE {t}")
     con.execute(f"PRAGMA user_version = {version}")
     con.commit()
     con.close()
+
+
+def test_a_version_6_db_drops_the_tags_of_single_mails_and_keeps_those_of_teams(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    with Store(db, cfg.rules) as s:
+        s.record([mail("Lunch?", at(1), "<1@x>", folder="INBOX")])
+        s.record_tags([Tag("<1@x>", "me", "question", "", None), Tag("teams:c:1", "me", "fyi", "", None)], at(2))
+    downgrade(db, 6)
+    with Store(db, cfg.rules) as s:
+        assert set(s.tags()) == {"teams:c:1"}
+        assert s.reviewed_mail() == {}
 
 
 def test_a_version_4_db_gains_flags(tmp_path, cfg):
@@ -359,6 +378,23 @@ def test_prune_removes_quiet_tickets_whole_and_their_tags(store):
     assert [t.id for t in store.tickets()] == ["OPS-2"]
     assert store.tags() == {}
     assert store.announced(keys) == {}
+
+
+def test_record_tags_notes_the_mail_each_tag_was_made_from(store):
+    store.record_tags([Tag("a", "me", "fyi", "", None), Tag("b", "team", "fyi", "", None)], at(1),
+                      {"a": ["<1@x>", "<2@x>"], "b": ["<3@x>"]})
+    store.record_tags([Tag("c", "nobody", "noise", "", None)], at(2), {"c": ["<2@x>"]})
+    assert store.reviewed_mail() == {"<1@x>": "a", "<2@x>": "c", "<3@x>": "b"}
+
+
+def test_prune_keeps_a_tag_while_any_mail_it_was_made_from_is_stored(store):
+    store.record([mail("Old", at(1), "<1@x>", folder="INBOX"), mail("New", at(20), "<2@x>", folder="INBOX"),
+                  mail("Gone", at(1), "<3@x>", folder="INBOX")])
+    store.record_tags([Tag("kept", "me", "fyi", "", None), Tag("pruned", "me", "fyi", "", None)], at(20),
+                      {"kept": ["<1@x>", "<2@x>"], "pruned": ["<3@x>"]})
+    store.prune(at(10))
+    assert set(store.tags()) == {"kept"}
+    assert store.reviewed_mail() == {"<2@x>": "kept"}
 
 
 def test_tags_and_announcements_round_trip(store):

@@ -78,9 +78,13 @@ Features a fuller version could have; none is started.
   the first of References, else In-Reply-To: a reply that sets
   In-Reply-To alone takes its parent's id, not its thread's root, so
   `<3>` answering `<2>`, which answered `<1>`, makes a thread of its own
-  (review 09). RFC 5322 asks for References, so few mailers omit it.
-  Closed by taking the stored parent's thread id when References is
-  empty; mail/04, which groups by thread, is where it would show.
+  (review 09), and the digest, window and review list it apart (mail/04).
+  RFC 5322 asks for References, so few mailers omit it, and mail/04 left
+  it open: Mail.thread_id comes from a mail's own headers each time it is
+  read, so closing it means storing a thread id that can differ from
+  them. Closed by taking the stored parent's thread id when References is
+  empty, and giving it to a reply stored before its parent once the
+  parent arrives.
 - **Unusual Message-IDs split a thread or store a mail twice.** A
   Message-ID without angle brackets (`abc@x`) is kept as it is, while its
   replies' References and In-Reply-To are read only as `<…>`, so it stays

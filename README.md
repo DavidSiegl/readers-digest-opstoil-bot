@@ -30,7 +30,7 @@ since the previous working day, what has gone quiet, and what closed.
 
 The rest of your mail and your unread Teams chats go to a model review.
 Connect any language model you can run as a command, local or hosted, and
-it reads each new mail and chat and tags it with who has to act (you, your
+it reads each new mail thread and chat and tags it with who has to act (you, your
 team or nobody), what it is (request, question, alert, FYI or noise), a
 one-line summary, and for whatever asks you for an answer a reply draft.
 The digest then puts the mail that needs you first and FYI and noise
@@ -249,10 +249,14 @@ tags every entry exactly once; an answer that does not is asked for again
 once, then refused. Each entry gets who has to act (`me`, `team`,
 `nobody`), what it is (`request`, `question`, `alert`, `fyi`, `noise`), a
 summary, and, for mail to you, a reply draft. The digest and the window
-group mail by these tags, and by the flags your mail client sets: mail you
-have answered there is no longer listed as for you, and mail you flagged
-is, whatever its tag; the window marks both. Each sync reads the flags of
-the mail since the previous working day again, without its text, and mail
+group mail by these tags, and by the flags your mail client sets: a thread
+whose latest mail you have answered there is no longer listed as for you,
+and one with a mail you flagged is, whatever its tag; the window marks
+both. A folder's mail of one thread is one entry everywhere: its latest
+mail, its subject and how many mails it holds; the model reads them all,
+and reads the thread again once a mail arrives in it or is moved into its
+folder, which shows it as not reviewed until then. Each sync
+reads the flags of the mail since the previous working day again, without its text, and mail
 you have deleted in another client since then, or moved to a folder that
 is not a `mail` folder, is no longer listed; moved back, it is again. Entries
 go to the command in batches; when it fails part way, `review.md` holds
