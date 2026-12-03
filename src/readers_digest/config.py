@@ -257,8 +257,11 @@ def _rule(t: "_Table") -> Rule:
     subject = t.regex("subject")
     if subject is None:
         raise ConfigError(f"{t.where}subject: missing")
+    section = t.opt_string("section")
+    if section is not None and not section.strip():
+        raise ConfigError(f"{t.where}section: must not be blank")
     r = Rule(name, subject, t.regex("sender"), kind, t.opt_string("state"), t.opt_string("category"),
-             t.opt_string("url"), t.opt_string("tracker") or "", t.regex("body"))
+             t.opt_string("url"), t.opt_string("tracker") or "", t.regex("body"), section)
     t.done()
     return r
 

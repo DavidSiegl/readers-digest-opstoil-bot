@@ -91,12 +91,15 @@ class Digest:
     # Only tickets in DigestSettings.focus (or of unknown category) are in the lists below.
     focus_only: bool
     settings: DigestSettings
-    # Open tickets with mail within their category's window_days, grouped by state: the
+    # Open tickets in no section with mail within their category's window_days, grouped by state: the
     # states of DigestSettings.state_order in that order, then the others
     # by name, then None (no mail named one yet). Oldest first in each.
     # States are grouped ignoring case, and named as state_order spells
     # them, or else as the group's oldest ticket does.
     open_by_state: list[tuple[str | None, list[Ticket]]]
+    # Each section the rules name (rules.Rule.section), in the order they first name it, empty ones included.
+    # Its tickets are in none of the lists here but `snoozed`.
+    sections: list["Section"]
     # Open, first seen at or after `since`, oldest first.
     new: list[Ticket]
     # Open, first seen before `since`, that got their current state at or
@@ -113,10 +116,10 @@ class Digest:
     # of every list above because their snooze is in force
     # (store.Snooze.holds), each with it; oldest first.
     snoozed: list[tuple[Ticket, Snooze]]
-    # By Ticket.key, how often each ticket went from a closed state to an
-    # open one by a mail within its category's window_days of `now`; a
-    # ticket that did not has no entry.
-    reopened: dict[str, int]
+    # By Ticket.key, when each ticket went from a closed state to an open
+    # one by a mail within its category's window_days of `now`, oldest
+    # first; a ticket that did not has no entry.
+    reopenings: dict[str, list[datetime]]
     # (account, folder, the threads of its unmatched mail sent at or after
     # `since`, as threads() orders them), for every `mail` folder in config
     # order, empty ones included.
@@ -139,6 +142,17 @@ class Digest:
     unparsed_subjects: list[str]
 
 
+@dataclass(frozen=True)
+class Section:
+    """The tickets of the rules that name one section (rules.Rule.section), listed after Open instead of in it."""
+
+    title: str
+    # Open, with mail within their category's window_days and no snooze in force; oldest first.
+    open: list[Ticket]
+    # Closed at or after Digest.since, by when.
+    closed: list[Ticket]
+
+
 def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_only: bool = True) -> Digest:
     """The digest of what `store` holds, as of `now`: tickets new, changed or closed, and mail, at or after `since`.
 
@@ -157,6 +171,10 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
     open_ = [t for t in in_window if t.key not in snoozed_keys]
     closed = sorted((t for t in tickets if s.is_closed(t.state) and closed_at(t) >= since),
                     key=lambda t: (closed_at(t), t.id, t.tracker))
+    sections = [Section(title, [t for t in open_ if t.section == title], [t for t in closed if t.section == title])
+                for title in dict.fromkeys(r.section for r in cfg.rules.rules if r.section)]
+    open_ = [t for t in open_ if t.section is None]
+    closed = [t for t in closed if t.section is None]
     mail_threads = threads(store.mail(since))
     convs, msgs = store.teams() if cfg.teams.enabled else ([], [])
     by_conv: dict[str, list[Message]] = {}
@@ -170,6 +188,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         focus_only=focus_only,
         settings=s,
         open_by_state=_by_state(open_, s.state_order),
+        sections=sections,
         new=[t for t in open_ if t.first_seen >= since],
         changed=sorted((t for t in open_ if t.first_seen < since and t.state_at is not None and t.state_at >= since),
                        key=lambda t: (t.state_at, t.id, t.tracker)),
@@ -178,7 +197,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         closed=closed,
         hidden=len(unclosed) - len(in_window),
         snoozed=snoozed,
-        reopened=_reopenings(tickets, store.state_history(), s, now),
+        reopenings=_reopenings(tickets, store.state_history(), s, now),
         mail=[(a, f, [x for x in mail_threads if (x.latest.account, x.latest.folder) == (a, f)])
               for a, f in cfg.mailboxes()],
         tags=current_tags(store, mail_threads),
@@ -194,22 +213,36 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
 
 
 def reopened_text(x: Ticket, d: Digest) -> str | None:
-    """How often `x` reopened (Digest.reopened), as "reopened 2×"; None if it did not."""
-    n = d.reopened.get(x.key)
+    """How often `x` reopened (Digest.reopenings), as "reopened 2×"; None if it did not."""
+    n = len(d.reopenings.get(x.key, ()))
     return f"reopened {n}×" if n else None
 
 
+def opening_key(x: Ticket, d: Digest) -> str | None:
+    """The key announcing open ticket `x`'s latest opening, if that was at or after d.since; else None.
+
+    A ticket opens when first seen and again each time it reopens
+    (Digest.reopenings). Its first opening's key is Ticket.key, as a new
+    ticket is announced; a reopening's names when it happened, so each
+    is news once.
+    """
+    times = d.reopenings.get(x.key)
+    if times and times[-1] >= d.since:
+        return f"{x.key} reopened {times[-1].isoformat()}"
+    return x.key if x.first_seen >= d.since else None
+
+
 def _reopenings(tickets: list[Ticket], history: dict[str, list[tuple[str, datetime]]], s: DigestSettings,
-                now: datetime) -> dict[str, int]:
+                now: datetime) -> dict[str, list[datetime]]:
     # Closed is decided here, from the config, not when mail is stored (ARCHITECTURE.md, "Decisions at read time").
     out = {}
     for t in tickets:
         cut = now - timedelta(days=s.window_days.of(t.category))
         states = history.get(t.key, [])
-        n = sum(1 for (before, _), (after, at) in pairwise(states)
-                if at >= cut and s.is_closed(before) and not s.is_closed(after))
-        if n:
-            out[t.key] = n
+        times = [at for (before, _), (after, at) in pairwise(states)
+                 if at >= cut and s.is_closed(before) and not s.is_closed(after)]
+        if times:
+            out[t.key] = times
     return out
 
 
@@ -285,14 +318,9 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
     if d.teams_enabled:
         out += _banner("Last Teams read", "Chats are from the last successful read", d.teams_runs, t)
 
-    n_open = sum(len(ts) for _, ts in d.open_by_state)
-    out += [f"## Open ({n_open})", ""]
-    if not d.open_by_state:
-        out += ["None.", ""]
-    for state, ts in d.open_by_state:
-        out += [f"### {md(state) if state else 'State unknown'} ({len(ts)})", ""]
-        out += [_open_line(x, d) for x in ts]
-        out.append("")
+    out += _open_lines(d)
+    for sec in d.sections:
+        out += _section_lines(sec, d, t)
 
     _section(out, f"New since {t(d.since)}", [_short_line(x, d) for x in d.new])
     _section(out, f"Changed since {t(d.since)}", [_changed_line(x, d, t) for x in d.changed])
@@ -379,6 +407,30 @@ def _open_line(x: Ticket, d: Digest) -> str:
     if x.reminders:
         parts.append(f"{'⚠ ' if x.reminders >= 2 else ''}{x.reminders} reminder{'s' if x.reminders > 1 else ''}")
     return "- " + " · ".join(parts + _reopened_part(x, d))
+
+
+def _open_lines(d: Digest) -> list[str]:
+    n_open = sum(len(ts) for _, ts in d.open_by_state)
+    out = [f"## Open ({n_open})", ""]
+    if not d.open_by_state:
+        out += ["None.", ""]
+    for state, ts in d.open_by_state:
+        out += [f"### {md(state) if state else 'State unknown'} ({len(ts)})", ""]
+        out += [_open_line(x, d) for x in ts]
+        out.append("")
+    return out
+
+
+def _section_lines(sec: "Section", d: Digest, t: Callable[[datetime], str]) -> list[str]:
+    out = [f"## {md(sec.title)} ({len(sec.open)})", ""]
+    if not sec.open and not sec.closed:
+        return out + ["None.", ""]
+    if sec.open:
+        out += [_open_line(x, d) for x in sec.open] + [""]
+    if sec.closed:
+        out += [f"### Closed since {t(d.since)} ({len(sec.closed)})", ""]
+        out += [_short_line(x, d) for x in sec.closed] + [""]
+    return out
 
 
 def _short_line(x: Ticket, d: Digest) -> str:

@@ -1,7 +1,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
-from conftest import CONFIG, at, mail, mail_key, make_config, tag_thread, thread
+from conftest import ALERT_RULE, CONFIG, at, mail, mail_key, make_config, tag_thread, thread
 
 from readers_digest.digest import (
     Thread,
@@ -13,7 +13,7 @@ from readers_digest.digest import (
     sender_name,
     threads,
 )
-from readers_digest.store import Source, Tag
+from readers_digest.store import Source, Store, Tag
 
 
 def ids(tickets):
@@ -275,7 +275,7 @@ def test_a_ticket_that_went_from_closed_to_open_shows_how_often(store, cfg):
     store.record([mail(f"[OPS-1] cpu is now {s}", at(i + 1)) for i, s in enumerate(states)]
                  + [mail("[OPS-2] disk is now Open", at(1)), mail("[OPS-2] disk is now Closed", at(2))])
     d = collect(store, cfg, at(5), at(8))
-    assert d.reopened == {"ticket::OPS-1": 2}
+    assert d.reopenings == {"ticket::OPS-1": [at(3), at(5)]}
     text = format_digest(d, UTC)
     reopened = [line for line in text.splitlines() if "reopened" in line]
     assert reopened and all("OPS-1" in line and line.endswith(" · reopened 2×") for line in reopened)
@@ -298,7 +298,28 @@ def test_a_reopening_older_than_the_window_is_not_counted(store, cfg):
     store.record([mail("[OPS-1] cpu is now Open", at(1)), mail("[OPS-1] cpu is now Closed", at(2)),
                   mail("[OPS-1] cpu is now Open", at(3)), mail("[OPS-1] cpu is now Closed", at(20)),
                   mail("[OPS-1] cpu is now Open", at(21))])
-    assert collect(store, cfg, at(21), at(22)).reopened == {"ticket::OPS-1": 1}
+    assert collect(store, cfg, at(21), at(22)).reopenings == {"ticket::OPS-1": [at(21)]}
+
+
+def test_a_sections_tickets_are_listed_only_under_it_open_then_closed_since(tmp_path):
+    cfg = make_config(ALERT_RULE + ALERT_RULE.replace('"alert"', '"probe"').replace('"Alerts"', '"Probes"')
+                      .replace("FIRING|RESOLVED", "UP|DOWN"))
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([mail("[FIRING:1] HighCPU", at(1)), mail("[FIRING:2] DiskFull", at(3)),
+                      mail("[FIRING:1] OldDisk", at(1)), mail("[RESOLVED] OldDisk", at(3)),
+                      mail("[OPS-1] printer is now Open", at(4))])
+        d = collect(store, cfg, at(2), at(8))
+    assert [(s.title, ids(s.open), ids(s.closed)) for s in d.sections] == [
+        ("Alerts", ["HighCPU", "DiskFull"], ["OldDisk"]), ("Probes", [], [])]
+    listed = [t for _, ts in d.open_by_state for t in ts] + d.new + d.changed + d.stale + d.closed
+    assert ids(listed) == ["OPS-1", "OPS-1"]
+    text = format_digest(d, UTC)
+    assert text.index("## Open (1)") < text.index("## Alerts (2)") < text.index("## Probes (0)") \
+        < text.index("## New since")
+    alerts = text.split("## Alerts (2)")[1].split("## Probes")[0]
+    assert alerts.index("HighCPU") < alerts.index("DiskFull") < alerts.index("### Closed since 2026-11-02 10:00 (1)") \
+        < alerts.index("OldDisk")
+    assert text.split("## Probes (0)")[1].split("##")[0].strip() == "None."
 
 
 def test_a_snoozed_ticket_leaves_every_list_until_its_date_or_a_change_of_state(store, cfg):

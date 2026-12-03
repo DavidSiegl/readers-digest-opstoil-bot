@@ -1,9 +1,9 @@
 import subprocess
 
-from conftest import at, mail, make_config
+from conftest import ALERT_RULE, at, mail, make_config
 
 from readers_digest.notify import decide, send
-from readers_digest.store import Source
+from readers_digest.store import Source, Store
 from readers_digest.teams.chat import Conversation, Message
 
 
@@ -71,3 +71,16 @@ def test_a_snoozed_new_ticket_is_not_announced(store, cfg):
     store.record([mail("[OPS-1] noisy", at(2)), mail("[OPS-2] new", at(2))])
     store.snooze(store.tickets()[0], None)
     assert run(store, cfg, at(3)) == "1 new ticket (OPS-2)"
+
+
+def test_a_sections_ticket_is_announced_when_it_opens_and_again_each_time_it_reopens(tmp_path):
+    cfg = make_config(ALERT_RULE)
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([mail("[FIRING:1] HighCPU", at(2))])
+        assert run(store, cfg, at(3)) == "Alerts: 1 opened (HighCPU)"
+        assert run(store, cfg, at(4)) is None
+        store.record([mail("[RESOLVED] HighCPU", at(4))])
+        assert run(store, cfg, at(5)) is None
+        store.record([mail("[FIRING:1] HighCPU", at(5))])
+        assert run(store, cfg, at(6)) == "Alerts: 1 opened (HighCPU)"
+        assert run(store, cfg, at(7)) is None

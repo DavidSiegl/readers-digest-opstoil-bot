@@ -71,6 +71,8 @@ class Rule:
     # category, at least one of which it names; None reads only the subject.
     # Only mail read from a tickets folder has its body's start kept (store.Mail.head).
     body: re.Pattern[str] | None = None
+    # The digest section its tickets are listed in instead of Open (digest.Section); None for Open.
+    section: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,8 @@ class Match:
     # The rule's url filled in from this subject; None when the rule has no
     # url, or one of its fields is a group that matched nothing in this subject.
     url: str | None
+    # The rule's section (Rule.section).
+    section: str | None = None
 
 
 class Rules:
@@ -133,7 +137,8 @@ class Rules:
                 continue
             found = (m, r.body.search(head) if r.body is not None else None)
             return Match(r.name, r.kind, r.tracker, m["ticket"].strip(), _first(found, "title"),
-                         _first(found, "state") or r.state, _first(found, "category") or r.category, _url(r.url, m))
+                         _first(found, "state") or r.state, _first(found, "category") or r.category, _url(r.url, m),
+                         r.section)
         return None
 
     @property
@@ -141,7 +146,7 @@ class Rules:
         """Changes whenever a change to the rules could change what match() returns for some mail."""
         parts = [[r.name, r.subject.pattern, r.subject.flags, r.sender and r.sender.pattern,
                   r.sender and r.sender.flags, r.kind, r.state, r.category, r.url, r.tracker,
-                  r.body and r.body.pattern, r.body and r.body.flags]
+                  r.body and r.body.pattern, r.body and r.body.flags, r.section]
                  for r in self.rules]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 

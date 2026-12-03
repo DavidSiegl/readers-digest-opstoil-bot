@@ -1,5 +1,5 @@
 import pytest
-from conftest import CONFIG, make_config
+from conftest import ALERT_RULE, CONFIG, make_config
 
 from readers_digest import config
 from readers_digest.config import ConfigError, Role, Security
@@ -48,6 +48,7 @@ def test_defaults_and_derived_values(cfg):
      "{repo} is not a group"),
     ("[[rule]]\nname = \"y\"\nsubject = \"(?P<ticket>x)\"\nbody = \"(\"\n", "body: not a regular expression"),
     ("[[rule]]\nname = \"y\"\nsubject = \"(?P<ticket>x)\"\nbody = \"(?P<status>x)\"\n", "body pattern names none"),
+    ("[[rule]]\nname = \"y\"\nsubject = \"(?P<ticket>x)\"\nsection = \" \"\n", "section: must not be blank"),
     ("[review]\nmask = [\"emails\"]\n", "mask: each must be one of email, phone, not 'emails'"),
     ("[review]\nmask_patterns = [\"(\"]\n", "mask_patterns: not a regular expression"),
 ])
@@ -75,6 +76,11 @@ def test_masks_are_the_built_in_kinds_named_in_their_own_order_then_the_patterns
     r = make_config("[review]\nmask = [\"phone\", \"email\", \"phone\"]\nmask_patterns = ['acme-\\d+']\n").review
     assert [k for k, _ in r.masks] == ["email", "phone", "private"]
     assert r.masks[2][1].search("ACME-42")
+
+
+def test_a_rule_may_name_a_section():
+    rules = make_config(ALERT_RULE).rules.rules
+    assert [(r.name, r.section) for r in rules] == [("reminder", None), ("update", None), ("alert", "Alerts")]
 
 
 def test_plain_imap_only_to_this_machine():
