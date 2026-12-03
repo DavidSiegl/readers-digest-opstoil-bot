@@ -85,3 +85,12 @@ Features a fuller version could have; none is started.
   (review 09). RFC 5322 asks for References, so few mailers omit it.
   Closed by taking the stored parent's thread id when References is
   empty; mail/04, which groups by thread, is where it would show.
+- **Unusual Message-IDs split a thread or store a mail twice.** A
+  Message-ID without angle brackets (`abc@x`) is kept as it is, while its
+  replies' References and In-Reply-To are read only as `<…>`, so it stays
+  apart from its replies. And since 0.8.0 a Message-ID with text around
+  its brackets is stored as the bare `<id>`: such a mail stored earlier is
+  stored again if a sync reads it again, and a ticket mail then enters
+  its ticket's history twice (review 09). Both forms break RFC 5322 and
+  are rare. Closed by comparing thread ids without brackets, and by
+  rewriting the stored ids of such mail in a schema upgrade.
