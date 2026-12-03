@@ -9,7 +9,17 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import NamedTuple
 
-from readers_digest.digest import Digest, Thread, age, clean, mail_group, said, sender_name, stale_heading
+from readers_digest.digest import (
+    Digest,
+    Thread,
+    age,
+    clean,
+    mail_group,
+    said,
+    sender_name,
+    stale_days_shown,
+    stale_heading,
+)
 from readers_digest.store import LastRuns, Tag, Ticket
 from readers_digest.teams.chat import Unread, link, review_key
 
@@ -171,7 +181,8 @@ def _open_row(x: Ticket, d: Digest, new: set[str], stale: set[str]) -> Row:
     if x.reminders:
         badges.append(Badge(f"{x.reminders} reminder{'s' if x.reminders > 1 else ''}", warn=x.reminders >= 2))
     if x.key in stale:
-        badges.append(Badge(f"no mail for {age(d.now - x.last_seen)}"))
+        days = stale_days_shown(x, d.settings)
+        badges.append(Badge(f"no mail for {age(d.now - x.last_seen)}" + (f", stale after {days}" if days else "")))
     sub = [clean(x.state or "") or "state unknown", _category(x), f"open {age(d.now - x.first_seen)}"]
     return Row(_title(x), " · ".join(sub), tuple(badges), link=x.url, key=x.key, warn=x.reminders >= 2)
 

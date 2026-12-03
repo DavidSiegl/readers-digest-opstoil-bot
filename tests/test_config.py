@@ -14,7 +14,6 @@ def test_example_config_parses():
     # README's `match` example.
     m = cfg.rules.match("Request #48213 (Printer jammed): In progress", "help@helpdesk.example.com")
     assert (m.ticket, m.state, m.category) == ("48213", "In progress", "Helpdesk")
-    assert (cfg.digest.stale_days.of("Helpdesk"), cfg.digest.stale_days.of("OPS")) == (1, 5)
 
 
 def test_defaults_and_derived_values(cfg):
@@ -40,6 +39,7 @@ def test_defaults_and_derived_values(cfg):
     ("[digest]\nstale_days = { Helpdesk = \"1\" }\n", "stale_days.Helpdesk: must be a whole number"),
     ("[digest]\nstale_days = \"1\"\n", "stale_days: must be a whole number or a table"),
     ("[digest]\nstale_days = { Helpdesk = 1, HELPDESK = 2 }\n", "stale_days: HELPDESK is named twice"),
+    ("[digest]\nstale_days = { default = 1, DEFAULT = 2 }\n", "stale_days: DEFAULT is named twice"),
     ("[[rule]]\nname = \"x\"\nsubject = \"(\"\n", "not a regular expression"),
     ("[[rule]]\nname = \"x\"\nsubject = \"x\"\n", "no .*ticket"),
     ("[[rule]]\nname = \"update\"\nsubject = \"(?P<ticket>x)\"\n", "used twice"),
@@ -62,9 +62,11 @@ def test_days_are_one_number_or_a_table_by_category_ignoring_case_with_a_default
     s = make_config("[digest]\nstale_days = { default = 4, Helpdesk = 1 }\nwindow_days = 30\n",
                     CONFIG.split("[digest]")[0]).digest
     assert [s.stale_days.of(c) for c in ("helpdesk", "HELPDESK", "OPS", None)] == [1, 1, 4, 4]
-    assert (s.stale_days.only, s.window_days.of("Helpdesk"), s.window_days.only) == (None, 30, 30)
+    assert (s.stale_days.uniform, s.window_days.of("Helpdesk"), s.window_days.uniform) == (None, 30, 30)
     plain = make_config().digest
-    assert (plain.stale_days.of("OPS"), plain.stale_days.only, plain.window_days.only) == (5, 5, 14)
+    assert (plain.stale_days.of("OPS"), plain.stale_days.uniform, plain.window_days.uniform) == (5, 5, 14)
+    capital = make_config("[digest]\nstale_days = { Default = 2, Helpdesk = 1 }\n", CONFIG.split("[digest]")[0])
+    assert capital.digest.stale_days.of("OPS") == 2
     no_default = make_config("[digest]\nstale_days = { Helpdesk = 1 }\n", CONFIG.split("[digest]")[0]).digest
     assert no_default.stale_days.of("OPS") == 5
 

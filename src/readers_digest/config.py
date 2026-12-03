@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from readers_digest import mask
@@ -93,18 +94,18 @@ class Days:
     """A number of days that can differ by ticket category, as `stale_days = 5` or `{ default = 5, Helpdesk = 1 }`."""
 
     default: int
-    # The days of each category the config names, by its casefolded name.
-    by_category: Mapping[str, int] = field(default_factory=dict)
+    # The days of each category the config names, by its casefolded name. Read-only.
+    by_category: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
 
     def of(self, category: str | None) -> int:
         """The days of tickets of `category`, ignoring case; the default for None or a category not named."""
         return self.default if category is None else self.by_category.get(category.casefold(), self.default)
 
     @property
-    def only(self) -> int | None:
-        """The days of every category when they are all the same, else None."""
-        values = {self.default, *self.by_category.values()}
-        return values.pop() if len(values) == 1 else None
+    def uniform(self) -> int | None:
+        """The days of every category when they are all the same; None when some category's differ."""
+        distinct = {self.default, *self.by_category.values()}
+        return distinct.pop() if len(distinct) == 1 else None
 
 
 @dataclass(frozen=True)
@@ -380,20 +381,22 @@ class _Table:
         return value
 
     def days(self, key: str, default: int) -> Days:
-        """`key` as a whole number of days, or a table of them by category with an optional `default`."""
+        """`key` as a whole number of days, or a table of them by category with an optional `default`.
+
+        The table's keys, `default` included, are compared ignoring case.
+        """
         given = self.raw.get(key, default)
         if isinstance(given, int) and not isinstance(given, bool):
             return Days(self.whole(key, default))
         if not isinstance(given, dict):
             raise ConfigError(f"{self.where}{key}: must be a whole number or a table, not {type(given).__name__}")
         table = self.table(key)
-        days = table.whole("default", default)
-        by_category: dict[str, int] = {}
+        by_name: dict[str, int] = {}
         for name in list(table.raw):
-            if name.casefold() in by_category:
+            if name.casefold() in by_name:
                 raise ConfigError(f"{self.where}{key}: {name} is named twice, ignoring case")
-            by_category[name.casefold()] = table.whole(name)
-        return Days(days, by_category)
+            by_name[name.casefold()] = table.whole(name)
+        return Days(by_name.pop("default", default), MappingProxyType(by_name))
 
     def number(self, key: str, default: Any = _MISSING) -> float:
         value = self._take(key, default, (int, float), "a number")

@@ -82,7 +82,7 @@ def test_each_category_has_its_own_stale_and_window_days(store):
     assert sorted(t.id for _, ts in d.open_by_state for t in ts) == ["DEV-1", "OPS-1"]
     text = format_digest(d, UTC)
     assert "## Stale (1)" in text and "last mail 2d ago · stale after 1 day" in text
-    assert "Not shown: 1 open ticket with no mail within its category's window_days" in text
+    assert "Not shown: 1 open ticket with no mail within their category's window" in text
 
 
 def test_tickets_closed_since_are_listed_and_older_closed_ones_are_not(store, cfg):

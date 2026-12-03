@@ -172,23 +172,28 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
 
 def stale_heading(s: DigestSettings) -> str:
     """The heading of the stale tickets: it names their days when every category has the same."""
-    days = s.stale_days.only
+    days = s.stale_days.uniform
     return "Stale" if days is None else f"Stale: no mail for {days} days or more"
+
+
+def stale_days_shown(x: Ticket, s: DigestSettings) -> str | None:
+    """How many days `x` stays quiet before it is stale, as "3 days", when stale_heading does not say; else None."""
+    if s.stale_days.uniform is not None:
+        return None
+    days = s.stale_days.of(x.category)
+    return f"{days} day{'' if days == 1 else 's'}"
 
 
 def _stale_line(x: Ticket, d: Digest) -> str:
     line = f"{_short_line(x, d)} · last mail {age(d.now - x.last_seen)} ago"
-    # A heading without days (stale_heading) leaves each line to name its own.
-    if d.settings.stale_days.only is None:
-        days = d.settings.stale_days.of(x.category)
-        line += f" · stale after {days} day{'' if days == 1 else 's'}"
-    return line
+    days = stale_days_shown(x, d.settings)
+    return line + (f" · stale after {days}" if days else "")
 
 
 def _hidden_line(d: Digest) -> str:
-    window = d.settings.window_days.only
+    window = d.settings.window_days.uniform
     return (f"Not shown: {d.hidden} open ticket{'s' if d.hidden != 1 else ''} with no mail "
-            + (f"in the last {window} days" if window is not None else "within its category's window_days"))
+            + (f"in the last {window} days" if window is not None else "within their category's window"))
 
 
 def in_focus(t: Ticket, s: DigestSettings) -> bool:
