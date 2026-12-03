@@ -320,6 +320,8 @@ def match(cfg: Config, subject: str, sender: str, body: str = "", body_file: Pat
         print(f"url:      {m.url}")
     if m.section:
         print(f"section:  {m.section}")
+    if m.assignee:
+        print(f"assignee: {m.assignee}")
     return EXIT_OK
 
 

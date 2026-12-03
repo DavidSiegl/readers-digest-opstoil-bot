@@ -83,6 +83,12 @@ def test_a_rule_may_name_a_section_spaces_around_it_ignored():
     assert [(r.name, r.section) for r in rules] == [("reminder", None), ("update", None), ("alert", "Alerts")]
 
 
+def test_focus_assignee_is_a_pattern_found_ignoring_case():
+    focus = make_config("focus_assignee = '^kim'\n").digest.focus_assignee
+    assert focus.search("Kim Doe") and not focus.search("Sam")
+    assert make_config().digest.focus_assignee is None
+
+
 def test_plain_imap_only_to_this_machine():
     plain = CONFIG.replace('host = "imap.example.com"', 'host = "imap.example.com"\nsecurity = "plain"')
     with pytest.raises(ConfigError, match="unencrypted"):

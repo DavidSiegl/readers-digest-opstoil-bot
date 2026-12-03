@@ -8,10 +8,11 @@ model is needed. A rule's pattern names its parts with groups:
     (?P<title>…)     the ticket's title
     (?P<state>…)     its state after this mail ("Open", "Resolved", …)
     (?P<category>…)  its queue, component or type: what the digest's focus filters on
+    (?P<assignee>…)  who it is assigned to: what the digest's focus_assignee filters on
 
 A rule's optional `body` pattern reads the start of the mail's body, for
 systems that say a ticket's new state there rather than in the subject. Its
-groups `title`, `state` and `category` fill in what the subject's groups
+groups `title`, `state`, `category` and `assignee` fill in what the subject's groups
 did not give, and a rule still matches when it does not match: the body
 only adds. A rule gives a fixed `state` or `category` for a template that
 names neither, used when its subject did not give it; never for a group its
@@ -67,8 +68,8 @@ class Rule:
     # that names none, so a config written before trackers existed folds its
     # tickets as it did then. Never contains ":" (Ticket.key relies on that).
     tracker: str = ""
-    # Searched in the start of the mail's body for the groups title, state and
-    # category, at least one of which it names; None reads only the subject.
+    # Searched in the start of the mail's body for the groups title, state,
+    # category and assignee, at least one of which it names; None reads only the subject.
     # Only mail read from a tickets folder has its body's start kept (store.Mail.head).
     body: re.Pattern[str] | None = None
     # The digest section its tickets are listed in instead of Open (digest.Section); None for Open.
@@ -92,6 +93,8 @@ class Match:
     url: str | None
     # The rule's section (Rule.section).
     section: str | None = None
+    # As the tracker names them, in the mail's words; None when neither subject nor body did.
+    assignee: str | None = None
 
 
 class Rules:
@@ -103,7 +106,7 @@ class Rules:
         Raises ValueError for a rule whose subject pattern has no `ticket`
         group, whose kind is neither UPDATE nor REMINDER, whose tracker
         contains ":", whose body pattern names none of the groups title,
-        state and category or names one the rule also fixes, or whose url is not
+        state, category and assignee or names one the rule also fixes, or whose url is not
         a format string of plain {name} fields, {ticket} among them, each
         naming a group of the subject pattern.
         """
@@ -138,7 +141,7 @@ class Rules:
             found = (m, r.body.search(head) if r.body is not None else None)
             return Match(r.name, r.kind, r.tracker, m["ticket"].strip(), _first(found, "title"),
                          _first(found, "state") or r.state, _first(found, "category") or r.category, _url(r.url, m),
-                         r.section)
+                         r.section, _first(found, "assignee"))
         return None
 
     @property
@@ -152,7 +155,7 @@ class Rules:
 
 
 # The groups of a body pattern that Rules.match reads.
-_BODY_GROUPS = {"title", "state", "category"}
+_BODY_GROUPS = {"title", "state", "category", "assignee"}
 
 
 def address(sender: str) -> str:

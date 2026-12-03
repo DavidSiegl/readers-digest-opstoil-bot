@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS message (
     rule       TEXT,
     tracker    TEXT,
     url        TEXT,
-    section    TEXT
+    section    TEXT,
+    assignee   TEXT
 );
 CREATE INDEX IF NOT EXISTS message_tracker_ticket ON message (tracker, ticket_id);
 CREATE INDEX IF NOT EXISTS message_sent_at ON message (sent_at);
@@ -92,6 +93,7 @@ CREATE TABLE IF NOT EXISTS ticket (
     last_seen  TEXT NOT NULL,
     reminders  INTEGER NOT NULL,
     section    TEXT,
+    assignee   TEXT,
     PRIMARY KEY (tracker, id)
 );
 
@@ -196,8 +198,34 @@ CREATE TABLE IF NOT EXISTS meta (
 # to how _fold reads mail needs it raised too, since an upgrade refolds every
 # ticket: version 8 has a state spelled in another case keep its state_at.
 # Version 9 adds the snooze table, 10 the section of message and ticket, 11
-# marks a run's failure that wants a login.
-SCHEMA_VERSION = 11
+# marks a run's failure that wants a login, 12 the assignee of message and ticket.
+SCHEMA_VERSION = 12
+
+# The columns each version added to a table older than it, as (version, table,
+# column definition), for Store._add_columns. A row stored before has the
+# column's default until what fills it in runs: _upgrade's re-match for what
+# rules read, else as each comment says.
+_ADDED_COLUMNS = (
+    (2, "message", "tracker TEXT"),
+    (2, "message", "url TEXT"),
+    # The start of a ticket mail's body: none until a sync reads the mail again (record).
+    (3, "message", "head TEXT"),
+    # Thread headers: none until a sync reads the mail again (record).
+    (4, "message", "in_reply_to TEXT"),
+    (4, "message", "refs TEXT"),
+    (4, "message", "thread_id TEXT"),
+    # \Answered and \Flagged: neither until a sync reads the mail again (record).
+    (5, "message", "answered INTEGER NOT NULL DEFAULT 0"),
+    (5, "message", "flagged INTEGER NOT NULL DEFAULT 0"),
+    # Mail gone from its folder: not, until a sync finds it gone (mark_gone).
+    (6, "message", "gone INTEGER NOT NULL DEFAULT 0"),
+    (10, "message", "section TEXT"),
+    (10, "ticket", "section TEXT"),
+    # A failure that wants a login: not marked, until the next sync fails again.
+    (11, "run", "error_wants_login INTEGER NOT NULL DEFAULT 0"),
+    (12, "message", "assignee TEXT"),
+    (12, "ticket", "assignee TEXT"),
+)
 
 
 @dataclass(frozen=True)
@@ -271,6 +299,8 @@ class Ticket:
     # The digest section it is listed in (rules.Rule.section), as the rule of its newest mail that names one
     # gives it; None for Open.
     section: str | None = None
+    # Who it is assigned to, as its newest mail naming anyone says (rules.Match.assignee); None while none has.
+    assignee: str | None = None
 
     @property
     def key(self) -> str:
@@ -443,10 +473,14 @@ class Store:
     def _add_columns(self, version: int) -> None:
         """Change a db of schema `version` as SCHEMA cannot, inside _upgrade's transaction, before SCHEMA runs.
 
-        Adds the columns later versions added, and moves or drops what they
-        changed. Tables a version added are left to SCHEMA, which makes them;
-        _upgrade's re-match fills in what the new columns hold.
+        Adds the columns later versions added (_ADDED_COLUMNS), and moves or
+        drops what they changed. Tables a version added are left to SCHEMA,
+        which makes them; _upgrade's re-match fills in what the new columns
+        hold. A new db (version 0) is left alone: SCHEMA makes its tables
+        whole.
         """
+        if version == 0:
+            return
         if version == 1:
             # Version 2 keys a ticket by its tracker too. The ticket rows
             # are rebuilt by the re-match below, so they need no moving.
@@ -456,39 +490,15 @@ class Store:
             # nothing twice.
             self.con.execute("UPDATE announced SET key = 'ticket::' || key"
                              " WHERE key NOT LIKE 'failure:%' AND key NOT LIKE 'teams:%'")
-            self.con.execute("ALTER TABLE message ADD COLUMN tracker TEXT")
-            self.con.execute("ALTER TABLE message ADD COLUMN url TEXT")
             self.con.execute("DROP INDEX message_ticket")
             self.con.execute("DROP TABLE ticket")
-        if version in (1, 2):
-            # Version 3 keeps the start of a ticket mail's body. Mail read
-            # before has none until a sync reads it again (record).
-            self.con.execute("ALTER TABLE message ADD COLUMN head TEXT")
-        if version in (1, 2, 3):
-            # Version 4 keeps thread headers. Mail stored before has none,
-            # so is its own thread, until a sync reads it again (record).
-            for column in ("in_reply_to", "refs", "thread_id"):
-                self.con.execute(f"ALTER TABLE message ADD COLUMN {column} TEXT")
+        for added, table, column in _ADDED_COLUMNS:
+            # Version 1's ticket table is dropped above, and SCHEMA makes it anew with every column.
+            if version < added and not (version == 1 and table == "ticket"):
+                self.con.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        if version < 4:
+            # A mail stored before version 4 is its own thread until a sync reads it again (record).
             self.con.execute("UPDATE message SET thread_id = message_id")
-        if version in (1, 2, 3, 4):
-            # Version 5 keeps \Answered and \Flagged. Mail stored before
-            # counts as neither until a sync reads it again (record).
-            for column in ("answered", "flagged"):
-                self.con.execute(f"ALTER TABLE message ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
-        if version in (1, 2, 3, 4, 5):
-            # Version 6 marks mail gone from its folder. Mail stored
-            # before is not, until a sync finds it gone (mark_gone).
-            self.con.execute("ALTER TABLE message ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")
-        if version in range(1, 10):
-            # Version 10 keeps a rule's section. Version 1's ticket table
-            # is dropped above, and SCHEMA makes it anew with the column.
-            self.con.execute("ALTER TABLE message ADD COLUMN section TEXT")
-            if version != 1:
-                self.con.execute("ALTER TABLE ticket ADD COLUMN section TEXT")
-        if version in range(1, 11):
-            # Version 11 marks a failure that wants a login. One recorded
-            # before is not marked, until the next sync fails again.
-            self.con.execute("ALTER TABLE run ADD COLUMN error_wants_login INTEGER NOT NULL DEFAULT 0")
 
     def _current(self) -> bool:
         """The schema is this version's and the messages were matched with self.rules."""
@@ -512,7 +522,7 @@ class Store:
         matched = _matched(self.rules, r["role"], r["sender"], r["subject"], r["head"])
         self.con.execute(
             "UPDATE message SET kind = ?, ticket_id = ?, title = ?, state = ?, category = ?, rule = ?,"
-            " tracker = ?, url = ?, section = ? WHERE message_id = ?",
+            " tracker = ?, url = ?, section = ?, assignee = ? WHERE message_id = ?",
             (*matched, r["message_id"]),
         )
         return matched
@@ -539,8 +549,8 @@ class Store:
                 c = self.con.execute(
                     "INSERT INTO message (message_id, account, folder, role, sent_at, sender, subject, body_text,"
                     " body_note, head, in_reply_to, refs, thread_id, answered, flagged, kind, ticket_id, title, state,"
-                    " category, rule, tracker, url, section)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    " category, rule, tracker, url, section, assignee)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     " ON CONFLICT (message_id) DO NOTHING",
                     (m.message_id, m.account, m.folder, m.role, _utc(m.sent_at), m.sender, m.subject,
                      m.body_text, m.body_note, m.head, m.in_reply_to, " ".join(m.references), m.thread_id,
@@ -640,7 +650,7 @@ class Store:
         """Every ticket, oldest first."""
         return [
             Ticket(r["tracker"], r["id"], r["url"], r["title"], r["category"], r["state"], _dt(r["state_at"]),
-                   _dt(r["first_seen"]), _dt(r["last_seen"]), r["reminders"], r["section"])
+                   _dt(r["first_seen"]), _dt(r["last_seen"]), r["reminders"], r["section"], r["assignee"])
             for r in self.con.execute("SELECT * FROM ticket ORDER BY first_seen, id, tracker")
         ]
 
@@ -886,6 +896,7 @@ class _Matched(NamedTuple):
     tracker: str | None
     url: str | None
     section: str | None
+    assignee: str | None
 
 
 def _matched(rules: Rules, role: str, sender: str, subject: str, head: str | None) -> _Matched:
@@ -893,8 +904,9 @@ def _matched(rules: Rules, role: str, sender: str, subject: str, head: str | Non
     m: Match | None = rules.match(subject, sender, head or "")
     if m is None:
         kind = Kind.MAIL if role == "mail" else Kind.UNPARSED
-        return _Matched(kind.value, None, None, None, None, None, None, None, None)
-    return _Matched(m.kind.value, m.ticket, m.title, m.state, m.category, m.rule, m.tracker, m.url, m.section)
+        return _Matched(kind.value, None, None, None, None, None, None, None, None, None)
+    return _Matched(m.kind.value, m.ticket, m.title, m.state, m.category, m.rule, m.tracker, m.url, m.section,
+                    m.assignee)
 
 
 def _ticket_keys(*keys: tuple[str | None, str | None]) -> set[tuple[str, str]]:
@@ -913,7 +925,7 @@ def _refold(con: sqlite3.Connection, keys: set[tuple[str, str]]) -> None:
             continue
         con.execute(
             "INSERT OR REPLACE INTO ticket (tracker, id, url, title, category, state, state_at, first_seen,"
-            " last_seen, reminders, section) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " last_seen, reminders, section, assignee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (tracker, *_fold(tid, history)),
         )
 
@@ -921,7 +933,7 @@ def _refold(con: sqlite3.Connection, keys: set[tuple[str, str]]) -> None:
 def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
     """A ticket's row from its messages, oldest first.
 
-    The latest mail that names a title, category, state or section wins
+    The latest mail that names a title, category, state, section or assignee wins
     for each, so a mail read late changes nothing if a newer one says
     otherwise, and a reminder from a rule naming no section leaves the
     ticket in its section. state_at is when the ticket entered its state:
@@ -929,12 +941,13 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
     groups them, and changes the spelling alone. url is the newest mail's,
     as its rule gives it.
     """
-    title = category = state = state_at = section = None
+    title = category = state = state_at = section = assignee = None
     reminders = 0
     for r in history:
         title = r["title"] or title
         category = r["category"] or category
         section = r["section"] or section
+        assignee = r["assignee"] or assignee
         if r["kind"] == Kind.REMINDER.value:
             reminders += 1
         elif r["state"] is not None and (state is None or r["state"].casefold() != state.casefold()):
@@ -943,7 +956,7 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
             state = r["state"]
     first, last = history[0], history[-1]
     return (tid, last["url"], title, category, state, state_at, first["sent_at"], last["sent_at"], reminders,
-            section)
+            section, assignee)
 
 
 def _mail(r: sqlite3.Row) -> Mail:

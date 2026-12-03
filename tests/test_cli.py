@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import ALERT_RULE, CONFIG, at, mail, make_config
+from conftest import ALERT_RULE, CONFIG, at, mail, make_config, with_assignee
 from test_imap import PASSWORD, USER, FakeIMAP, FakeServer
 
 from readers_digest import check, cli
@@ -31,7 +31,13 @@ def test_match_exits_0_and_says_what_a_rule_reads(home, capsys):
     assert main(home, "match", "[OPS-7] Disk full is now Open") == 0
     out = capsys.readouterr().out
     assert "rule:     update" in out and "state:    Open" in out
-    assert "url:      https://tracker.example.com/OPS-7" in out and "section:" not in out
+    assert "url:      https://tracker.example.com/OPS-7" in out and "section:" not in out and "assignee:" not in out
+
+
+def test_match_says_whom_the_body_names_as_assignee(home, capsys):
+    (home / "config.toml").write_text(with_assignee())
+    assert main(home, "match", "[OPS-7] Disk full", "--body", "Assignee: Kim Doe") == 0
+    assert "assignee: Kim Doe" in capsys.readouterr().out
 
 
 def test_match_says_which_section_a_rule_lists_its_tickets_in(home, capsys):

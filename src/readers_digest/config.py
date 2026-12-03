@@ -117,9 +117,11 @@ class DigestSettings:
     # An open ticket with no mail for this many days is no longer listed at all,
     # only counted in the footer: a ticket whose closing mail never came would stay forever.
     window_days: Days = Days(14)
-    # Searched (case-insensitively) in a ticket's category; the digest shows only
-    # tickets it finds or whose category is unknown, unless asked for all. None shows all.
+    # Searched (case-insensitively) in a ticket's category and its assignee; the
+    # digest shows only tickets that each one set finds or has no value to judge
+    # (digest.in_focus), unless asked for all. None filters on nothing.
     focus: re.Pattern[str] | None = None
+    focus_assignee: re.Pattern[str] | None = None
     # States in which a ticket counts as closed, compared casefolded.
     closed_states: frozenset[str] = frozenset({"closed", "done", "resolved"})
     # The order open tickets are grouped by state in. States not listed come after, in name order.
@@ -289,6 +291,7 @@ def _digest(t: "_Table") -> DigestSettings:
         stale_days=t.days("stale_days", d.stale_days.default),
         window_days=t.days("window_days", d.window_days.default),
         focus=t.regex("focus"),
+        focus_assignee=t.regex("focus_assignee"),
         closed_states=frozenset(c.casefold() for c in closed),
         state_order=tuple(t.strings("state_order", [])),
     )

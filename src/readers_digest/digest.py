@@ -88,7 +88,7 @@ class Digest:
 
     now: datetime
     since: datetime
-    # Only tickets in DigestSettings.focus (or of unknown category) are in the lists below.
+    # Only tickets in focus (in_focus) are in the lists below.
     focus_only: bool
     settings: DigestSettings
     # Open tickets in no section with mail within their category's window_days, grouped by state: the
@@ -157,8 +157,8 @@ class Section:
 def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_only: bool = True) -> Digest:
     """The digest of what `store` holds, as of `now`: tickets new, changed or closed, and mail, at or after `since`.
 
-    With focus_only, a ticket whose category DigestSettings.focus does not
-    find is left out of every list; one with no category yet stays in. An
+    With focus_only, a ticket not in_focus is left out of every list; one
+    whose category or assignee is not known yet stays in. An
     open ticket whose snooze holds at `now` is left out of every list too;
     a closed one is listed whether snoozed or not.
     """
@@ -284,8 +284,27 @@ def _hidden_line(d: Digest) -> str:
 
 
 def in_focus(t: Ticket, s: DigestSettings) -> bool:
-    """`t` is one the reader works on: no focus is set, its category is unknown, or the focus finds it."""
-    return s.focus is None or t.category is None or s.focus.search(t.category) is not None
+    """`t` may be one the reader works on: each focus set finds its value of `t`, or `t` has none yet.
+
+    The focuses are DigestSettings.focus on the category and focus_assignee on the assignee.
+    """
+    return all(text is None or focus.search(text) is not None for focus, text in _focuses(t, s))
+
+
+def focus_known(t: Ticket, s: DigestSettings) -> bool:
+    """in_focus(t, s) is not a guess, as far as a popup cares: no focus is set, or `t` has a category.
+
+    An unknown category is a gap in what the rules read, and the ticket
+    may well be outside the focus. An unknown assignee is not counted: it
+    means nobody is assigned yet, or a rule that reads none (an alert),
+    and such a ticket in the category's focus is one to hear about.
+    """
+    return s.focus is None or t.category is not None
+
+
+def _focuses(t: Ticket, s: DigestSettings) -> list[tuple[re.Pattern[str], str | None]]:
+    # Each focus that is set, with the text of `t` it searches: None when `t` has none yet.
+    return [(f, text) for f, text in ((s.focus, t.category), (s.focus_assignee, t.assignee)) if f is not None]
 
 
 def closed_at(t: Ticket) -> datetime:

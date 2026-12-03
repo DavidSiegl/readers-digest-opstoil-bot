@@ -41,6 +41,16 @@ state_order = ["Open", "In Progress"]
 '''
 
 
+# CONFIG's update rule, also reading the assignee from an "Assignee: …" line of the body.
+ASSIGNEE_BODY = "body = '(?m)^Assignee: (?P<assignee>.+)$'\n"
+
+
+def with_assignee(extra: str = "") -> str:
+    """CONFIG with its update rule reading the assignee from the body, then `extra` appended."""
+    return CONFIG.replace('url = "https://tracker.example.com/{ticket}"\n',
+                          'url = "https://tracker.example.com/{ticket}"\n' + ASSIGNEE_BODY, 1) + extra
+
+
 # Alertmanager-style mail, listed in a section of its own; "[RESOLVED] X" closes alert X.
 ALERT_RULE = r'''
 [[rule]]

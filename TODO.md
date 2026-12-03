@@ -73,11 +73,6 @@ Features a fuller version could have; none is started.
   remedy today is a hand-written rule and tracker per repository
   (config.example.toml). Closed by letting a subject group, such as the
   repository, be part of the tracker.
-- **Focus means category.** `[digest] focus` filters on the queue or
-  group, which says who has to act only in trackers that route tickets
-  to queues. In Jira or GitHub the
-  project says little; the assignee says who has to act. Closed, if wanted,
-  by an `assignee` group that focus can also match.
 - **Release notes can outgrow what a release accepts.** `scripts/release`
   (rendered from agent-estate v0.3.1) caps the notes at 150 subjects, not
   bytes, and passes them as one `--notes` argument: long or non-ASCII
