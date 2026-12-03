@@ -313,3 +313,27 @@ def test_a_join_link_ends_at_a_control_character():
     e = event("z", "20261203T100000", "20261203T110000", "Zoom", "LOCATION:https://zoom.us/j/1\x1b]0;x\x07")
     [m] = meetings_between([(sent(1), ics(e))], *day(3))
     assert m.join_url == "https://zoom.us/j/1"
+
+
+def test_a_changed_occurrence_counts_by_when_it_was_sent_not_by_its_own_sequence():
+    series = event("s", "20261130T090000", "20261130T100000", "Sync", "SEQUENCE:2", "RRULE:FREQ=DAILY")
+    rid = "RECURRENCE-ID;TZID=W. Europe Standard Time:20261203T090000"
+    # Carried in the series' new invite at its own, lower SEQUENCE.
+    moved = event("s", "20261203T110000", "20261203T120000", "Sync (moved)", "SEQUENCE:1", rid)
+    assert listed([(sent(2), ics(series, moved))]) == [("11:00", "Sync (moved)")]
+    # One occurrence cancelled after the series' last change, at a lower SEQUENCE.
+    off = event("s", "20261203T090000", "20261203T100000", "Sync", "SEQUENCE:0", rid)
+    assert listed([(sent(1), ics(series)), (sent(2), ics(off, method="CANCEL"))]) == []
+    # A cancelled series drops a change sent before the cancel, whatever its SEQUENCE.
+    late = event("s", "20261203T110000", "20261203T120000", "Sync (moved)", "SEQUENCE:3", rid)
+    cancel = event("s", "20261130T090000", "20261130T100000", "Sync", "SEQUENCE:2", "RRULE:FREQ=DAILY")
+    assert listed([(sent(1), ics(series)), (sent(2), ics(late)), (sent(2, 10), ics(cancel, method="CANCEL"))]) == []
+
+
+def test_a_rule_not_expanded_with_a_count_beyond_dates_or_shorter_than_a_day():
+    long = event("l", "20250101T090000", "20250101T100000", "Yearly", "RRULE:FREQ=YEARLY;COUNT=8000")
+    hourly = "UID:h\nSUMMARY:Hourly\nDTSTART;VALUE=DATE:20261203\nRRULE:FREQ=HOURLY;COUNT=3"
+    invites = [(sent(1), ics(long, hourly))]
+    assert [(m.summary, m.unexpanded) for m in meetings_between(invites, *day(3))] == [
+        ("Hourly", True), ("Yearly", True)]
+    assert listed(invites, 4) == [("09:00", "Yearly")]

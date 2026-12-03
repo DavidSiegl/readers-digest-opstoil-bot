@@ -192,13 +192,13 @@ have to write yourself:
   answered. Daily and weekly series are worked out day by day; a series of
   any other rule, a monthly one say, is listed on every day from its first
   to its end as "recurring, check your calendar", since the digest does
-  not work out which days it falls on. An invite is read with its mail's text, so only from mail
-  younger than `retention_days` when a sync reads it, and kept from then
-  on, even after its text expires or your mail client deletes it, until
-  `prune` removes the mail: a series whose invite came before that is not
-  known. Invites stored before 0.22.0 count once `sync --rescan` reads
-  them again. The section is left out when no meeting is known for the
-  day.
+  not work out which days it falls on. An invite is read with its mail's
+  text, so only from mail younger than `retention_days` when a sync reads
+  it, and kept from then on, even after its text expires or your mail
+  client deletes it, until `prune` removes the mail: a series whose invite
+  came before that is not known. Invites stored before 0.22.0 count once
+  `sync --rescan` reads them again. The section is left out when no
+  meeting is known for the day.
 - **Subject rules.** One `[[rule]]` per kind of notification subject: a
   regular expression with named groups for the ticket's id and, where the
   subject has them, its title, state and category, plus an optional URL

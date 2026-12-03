@@ -7,6 +7,7 @@ not a general iCalendar parser.
 
 import re
 from collections.abc import Iterable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -44,9 +45,10 @@ def meetings_between(invites: Iterable[tuple[datetime, str]], start: datetime, e
     equal ones the one sent last (RFC 5546 ranks by SEQUENCE, not by
     order sent); when that one is a METHOD:CANCEL or says STATUS:CANCELLED,
     the meeting or occurrence is gone. A changed occurrence counts only
-    while it ranks so at least as high as its series' invite that counts:
-    a series' new invite replaces the changes it does not carry, so a
-    cancelled series takes earlier ones with it. Invites of REQUEST and
+    when it was sent with or after its series' invite that counts: a
+    series' new invite replaces the changes it does not carry (RFC 5546),
+    so a cancelled series takes earlier ones with it. Send time decides
+    this, not SEQUENCE, which each occurrence counts on its own. Invites of REQUEST and
     PUBLISH (or no METHOD) and CANCEL count, others (an attendee's REPLY)
     do not. A declined meeting is listed: the invite does not say what the
     reader answered.
@@ -69,7 +71,7 @@ def meetings_between(invites: Iterable[tuple[datetime, str]], start: datetime, e
     latest = _latest(invites)
     series = {ev.uid: ev for ev in latest if ev.recurrence_id is None}
     counted = [ev for ev in latest if ev.recurrence_id is None or ev.uid not in series
-               or _rank(ev) >= _rank(series[ev.uid])]
+               or ev.sent_at >= series[ev.uid].sent_at]
     # The occurrences each series' changed ones replace, by their RECURRENCE-ID.
     changed: dict[str, set[object]] = {}
     for ev in counted:
@@ -105,14 +107,9 @@ def _latest(invites: Iterable[tuple[datetime, str]]) -> list["_Event"]:
     for sent_at, text in invites:
         for ev in _events(text, sent_at):
             key = (ev.uid, ev.recurrence_id)
-            if key not in latest or _rank(ev) >= _rank(latest[key]):
+            if key not in latest or (ev.sequence, ev.sent_at) >= (latest[key].sequence, latest[key].sent_at):
                 latest[key] = ev
     return list(latest.values())
-
-
-def _rank(ev: "_Event") -> tuple[int, datetime]:
-    # Which of two invites for one meeting is newer, as meetings_between says: the higher ranks higher.
-    return ev.sequence, ev.sent_at
 
 
 @dataclass(frozen=True)
@@ -350,14 +347,14 @@ def _join_url(c: _Component) -> str | None:
     return m[0] if m else None
 
 
-def _rule(text: str) -> dict[str, str]:
+def _rule_parts(text: str) -> dict[str, str]:
     # The parts of RRULE value `text` by upper-case name.
     return {k.upper(): v for k, _, v in (part.partition("=") for part in text.split(";") if part)}
 
 
 def _recurrence(text: str) -> _Rule:
     # RRULE value `text`. Raises ValueError for one without a FREQ or with a part _Rule keeps that it cannot read.
-    parts = _rule(text)
+    parts = _rule_parts(text)
     freq = parts.get("FREQ", "").upper()
     if freq not in _PERIOD:
         raise ValueError(f"not a FREQ: {freq!r}")
@@ -460,13 +457,16 @@ def _unexpanded(ev: _Event, start: datetime, end: datetime) -> Meeting | None:
     rule = ev.rule
     zone = ev.start.tzinfo if isinstance(ev.start, datetime) else None
     first = _date(ev.start)
-    # Past the longest COUNT periods can last; None for no COUNT.
-    over = None if rule.count is None else ev.start + rule.count * rule.interval * _PERIOD[rule.freq]
+    # The longest COUNT periods can last; None for no COUNT, or one longer than timedelta holds.
+    span = None
+    if rule.count is not None:
+        with suppress(OverflowError):
+            span = rule.count * rule.interval * _PERIOD[rule.freq]
     d, last = (x.astimezone(zone).date() for x in (start, end))
     while d <= last:
         s = _on(ev.start, d)
         m = _meeting(ev, s)
-        if (d >= first and (rule.until is None or not _after(s, rule.until)) and (over is None or s < over)
+        if (d >= first and (rule.until is None or not _after(s, rule.until)) and (span is None or s - ev.start < span)
                 and _overlaps(m, start, end)):
             return replace(m, unexpanded=True)
         d += timedelta(days=1)
@@ -531,12 +531,12 @@ class _Change:
 
 def _change(part: _Component) -> _Change:
     # The yearly change a STANDARD or DAYLIGHT part's RRULE names. Raises ValueError or KeyError for one it cannot read.
-    rule = _rule(part.text("RRULE") or "")
-    m = _BYDAY.fullmatch(rule["BYDAY"].upper())
-    if rule.get("FREQ", "").upper() != "YEARLY" or m is None or not m[1]:
-        raise ValueError(f"not a yearly change: {rule}")
+    parts = _rule_parts(part.text("RRULE") or "")
+    m = _BYDAY.fullmatch(parts["BYDAY"].upper())
+    if parts.get("FREQ", "").upper() != "YEARLY" or m is None or not m[1]:
+        raise ValueError(f"not a yearly change: {parts}")
     start = datetime.strptime((part.text("DTSTART") or "").strip(), "%Y%m%dT%H%M%S")
-    return _Change(int(rule["BYMONTH"]), int(m[1]), _WEEKDAYS.index(m[2]), start.time())
+    return _Change(int(parts["BYMONTH"]), int(m[1]), _WEEKDAYS.index(m[2]), start.time())
 
 
 class _YearlyZone(tzinfo):
