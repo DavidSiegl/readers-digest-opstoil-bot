@@ -465,3 +465,19 @@ def test_snooze_asks_for_tracker_and_id_when_two_trackers_have_the_id(home, caps
 def test_snooze_refuses_a_date_that_has_passed(home, capsys):
     assert main(home, "snooze", "OPS-1", "--until", "2020-01-01") == 1
     assert "is not in the future" in capsys.readouterr().err
+
+
+def test_snooze_takes_an_id_as_the_digest_escapes_it(home, capsys):
+    extra = "[[rule]]\nname = \"inc\"\nsubject = '^(?P<ticket>INC_\\d+) '\n"
+    (home / "config.toml").write_text(CONFIG + extra)
+    with Store(home / "db" / "state.db", make_config(extra).rules) as s:
+        s.record([mail("INC_7 broken", at(1))])
+    assert main(home, "snooze", "INC\\_7", "--for-good") == 0
+    assert capsys.readouterr().out.startswith("snoozed INC_7 for good")
+
+
+def test_snooze_refuses_a_closed_ticket(home, cfg, capsys):
+    with Store(home / "db" / "state.db", cfg.rules) as s:
+        s.record([mail("[OPS-1] a is now Closed", at(1))])
+    assert main(home, "snooze", "OPS-1", "--for-good") == 1
+    assert "OPS-1 is closed" in capsys.readouterr().err

@@ -276,12 +276,19 @@ class Snooze:
 
     # When it ends; None for a snooze for good.
     until: datetime | None
-    # The ticket's Ticket.state_at when it was snoozed: a mail that gives it another state ends the snooze.
+    # The ticket's Ticket.state_at when it was snoozed, None if it had no state then.
     state_at: datetime | None
 
     def holds(self, t: Ticket, now: datetime) -> bool:
-        """This snooze of `t` is in force at `now`: `until` is after `now`, or None, and `t` is in the same state."""
-        return (self.until is None or now < self.until) and t.state_at == self.state_at
+        """This snooze of `t` is in force at `now`: `until` is after `now`, or None, and `t` entered no state since.
+
+        A mail that gives `t` another state, or the same again after another,
+        moves its state_at later and ends the snooze. A mail read late that
+        moves state_at earlier within the state it has is no change of
+        state (_fold), and the snooze holds.
+        """
+        entered = t.state_at is not None and (self.state_at is None or t.state_at > self.state_at)
+        return (self.until is None or now < self.until) and not entered
 
 
 @dataclass(frozen=True)
@@ -762,7 +769,8 @@ class Store:
         that a refold never sees half a history. Other mail goes by its own
         Date:, and so do Teams messages, except unread ones; a tag goes with
         what it tags. An announcement goes when its ticket does or when it
-        is older than `before`, and a snooze when its ticket goes or its
+        is older than `before`, and a snooze when its ticket goes or has
+        gone (a rule change can fold its mail under another key), or its
         until is before `before`. Cursors stay, so pruned mail is not read again.
         """
         cut = _utc(before)
@@ -771,7 +779,8 @@ class Store:
             quiet = _TICKET_KEYS.format(where="last_seen < :cut")
             self.con.execute(f"DELETE FROM announced WHERE key IN ({quiet}) OR at < :cut", {"cut": cut})
             self.con.execute("DELETE FROM snooze WHERE (tracker, id) IN (SELECT tracker, id FROM ticket"
-                             " WHERE last_seen < :cut) OR until < :cut", {"cut": cut})
+                             " WHERE last_seen < :cut) OR (tracker, id) NOT IN (SELECT tracker, id FROM ticket)"
+                             " OR until < :cut", {"cut": cut})
             messages = self.con.execute(
                 "DELETE FROM message WHERE (tracker, ticket_id) IN"
                 " (SELECT tracker, id FROM ticket WHERE last_seen < :cut) OR (ticket_id IS NULL AND sent_at < :cut)",

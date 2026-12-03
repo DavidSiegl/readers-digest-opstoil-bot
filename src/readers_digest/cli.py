@@ -18,7 +18,7 @@ from readers_digest import config as config_
 from readers_digest import review as review_
 from readers_digest import unparsed as unparsed_
 from readers_digest.config import Config, ConfigError
-from readers_digest.digest import collect, format_digest, previous_working_day
+from readers_digest.digest import collect, format_digest, md, previous_working_day
 from readers_digest.imap import SourceError
 from readers_digest.store import Source, Store, Ticket, default_path
 from readers_digest.teams import commands as teams_cmds
@@ -153,7 +153,7 @@ def _store_command(args: argparse.Namespace, cfg: Config, db: Path, store: Store
     if args.command == "unparsed":
         return unparsed(store, args.days, args.suggest)
     if args.command == "snooze":
-        return snooze(store, args.ticket, args.until)
+        return snooze(store, cfg, args.ticket, args.until)
     if args.command == "unsnooze":
         return unsnooze(store, args.ticket)
     return prune(store, args.days, args.dry_run)
@@ -336,16 +336,20 @@ def unparsed(store: Store, days: int | None, suggest: bool = False) -> int:
     return EXIT_OK
 
 
-def snooze(store: Store, name: str, until: datetime | None) -> int:
-    """Snooze the ticket `name` names (see _ticket_named) until `until`, None for good; an exit status.
+def snooze(store: Store, cfg: Config, name: str, until: datetime | None) -> int:
+    """Snooze the open ticket `name` names (see _ticket_named) until `until`, None for good; an exit status.
 
-    EXIT_FAILED when `name` names no one ticket, or `until` is not in the future.
+    EXIT_FAILED when `name` names no one ticket, the ticket is closed (the
+    digest lists closed tickets snoozed or not), or `until` is not in the future.
     """
     if until is not None and until <= _now():
         print(f"readers-digest: --until {until.isoformat(timespec='minutes')} is not in the future", file=sys.stderr)
         return EXIT_FAILED
     t = _ticket_named(store, name)
     if t is None:
+        return EXIT_FAILED
+    if cfg.digest.is_closed(t.state):
+        print(f"readers-digest: {_name(t)} is closed; only an open ticket can be snoozed", file=sys.stderr)
         return EXIT_FAILED
     store.snooze(t, until)
     when = "for good" if until is None else f"until {until.astimezone().strftime('%Y-%m-%d %H:%M')}"
@@ -365,10 +369,12 @@ def unsnooze(store: Store, name: str) -> int:
 def _ticket_named(store: Store, name: str) -> Ticket | None:
     """The stored ticket whose id is `name`, or whose tracker and id are `name` as TRACKER:ID.
 
+    The id may also be given as the digest prints it, Markdown escaped (digest.md).
+
     None, having said why on stderr, when no ticket or several do: several
     are listed as TRACKER:ID, for the reader to name one.
     """
-    found = [t for t in store.tickets() if name in (t.id, f"{t.tracker}:{t.id}")]
+    found = [t for t in store.tickets() if name in (t.id, md(t.id), f"{t.tracker}:{t.id}", f"{t.tracker}:{md(t.id)}")]
     if len(found) == 1:
         return found[0]
     if found:

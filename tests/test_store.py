@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, timedelta
 
 import pytest
-from conftest import at, mail, make_config
+from conftest import CONFIG, at, mail, make_config
 
 from readers_digest.digest import collect, format_digest
 from readers_digest.store import SCHEMA_VERSION, Cursor, Snooze, Source, Store, Tag, Ticket
@@ -550,3 +550,25 @@ def test_prune_drops_the_snoozes_of_tickets_it_deletes_and_those_that_ended_befo
     assert len(store.snoozes()) == 3
     store.prune(at(10))
     assert list(store.snoozes()) == [busy.key]
+
+
+def test_a_late_mail_that_moves_state_at_earlier_in_the_same_state_keeps_the_snooze(store):
+    store.record([mail("[OPS-1] a is now New", at(1)), mail("[OPS-1] a is now Open", at(3))])
+    [t] = store.tickets()
+    store.snooze(t, None)
+    store.record([mail("[OPS-1] a is now Open", at(2))])
+    [t] = store.tickets()
+    assert t.state_at == at(2) and store.snoozes()[t.key].holds(t, at(4))
+
+
+def test_prune_drops_a_snooze_whose_ticket_is_gone(tmp_path):
+    with Store(tmp_path / "state.db", make_config().rules) as s:
+        s.record([mail("[OPS-1] a", at(20))])
+        s.snooze(s.tickets()[0], None)
+    # A rule change that reads its mail as another ticket's leaves no ticket under the snooze's key.
+    other = make_config(base=CONFIG.replace("(?P<ticket>(?P<category>[A-Z]+)-\\d+)",
+                                            "(?P<category>[A-Z]+)-(?P<ticket>\\d+)"))
+    with Store(tmp_path / "state.db", other.rules) as s:
+        assert [t.id for t in s.tickets()] == ["1"]
+        s.prune(at(10))
+        assert s.snoozes() == {}
