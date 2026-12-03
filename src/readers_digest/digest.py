@@ -288,17 +288,17 @@ def in_focus(t: Ticket, s: DigestSettings) -> bool:
 
     The focuses are DigestSettings.focus on the category and focus_assignee on the assignee.
     """
-    return all(value is None or focus.search(value) is not None for focus, value in _focuses(t, s))
+    return all(text is None or focus.search(text) is not None for focus, text in _focuses(t, s))
 
 
 def focus_known(t: Ticket, s: DigestSettings) -> bool:
     """in_focus(t, s) is not a guess: `t` has a value for each of focus and focus_assignee that is set."""
-    return all(value is not None for _, value in _focuses(t, s))
+    return all(text is not None for _, text in _focuses(t, s))
 
 
 def _focuses(t: Ticket, s: DigestSettings) -> list[tuple[re.Pattern[str], str | None]]:
-    # Each focus that is set, with the value of `t` it searches.
-    return [(f, v) for f, v in ((s.focus, t.category), (s.focus_assignee, t.assignee)) if f is not None]
+    # Each focus that is set, with the text of `t` it searches: None when `t` has none yet.
+    return [(f, text) for f, text in ((s.focus, t.category), (s.focus_assignee, t.assignee)) if f is not None]
 
 
 def closed_at(t: Ticket) -> datetime:

@@ -201,6 +201,32 @@ CREATE TABLE IF NOT EXISTS meta (
 # marks a run's failure that wants a login, 12 the assignee of message and ticket.
 SCHEMA_VERSION = 12
 
+# The columns each version added to a table older than it, as (version, table,
+# column definition), for Store._add_columns. A row stored before has the
+# column's default until what fills it in runs: _upgrade's re-match for what
+# rules read, else as each comment says.
+_ADDED_COLUMNS = (
+    (2, "message", "tracker TEXT"),
+    (2, "message", "url TEXT"),
+    # The start of a ticket mail's body: none until a sync reads the mail again (record).
+    (3, "message", "head TEXT"),
+    # Thread headers: none until a sync reads the mail again (record).
+    (4, "message", "in_reply_to TEXT"),
+    (4, "message", "refs TEXT"),
+    (4, "message", "thread_id TEXT"),
+    # \Answered and \Flagged: neither until a sync reads the mail again (record).
+    (5, "message", "answered INTEGER NOT NULL DEFAULT 0"),
+    (5, "message", "flagged INTEGER NOT NULL DEFAULT 0"),
+    # Mail gone from its folder: not, until a sync finds it gone (mark_gone).
+    (6, "message", "gone INTEGER NOT NULL DEFAULT 0"),
+    (10, "message", "section TEXT"),
+    (10, "ticket", "section TEXT"),
+    # A failure that wants a login: not marked, until the next sync fails again.
+    (11, "run", "error_wants_login INTEGER NOT NULL DEFAULT 0"),
+    (12, "message", "assignee TEXT"),
+    (12, "ticket", "assignee TEXT"),
+)
+
 
 @dataclass(frozen=True)
 class Mail:
@@ -447,10 +473,14 @@ class Store:
     def _add_columns(self, version: int) -> None:
         """Change a db of schema `version` as SCHEMA cannot, inside _upgrade's transaction, before SCHEMA runs.
 
-        Adds the columns later versions added, and moves or drops what they
-        changed. Tables a version added are left to SCHEMA, which makes them;
-        _upgrade's re-match fills in what the new columns hold.
+        Adds the columns later versions added (_ADDED_COLUMNS), and moves or
+        drops what they changed. Tables a version added are left to SCHEMA,
+        which makes them; _upgrade's re-match fills in what the new columns
+        hold. A new db
+        (version 0) is left alone: SCHEMA makes its tables whole.
         """
+        if version == 0:
+            return
         if version == 1:
             # Version 2 keys a ticket by its tracker too. The ticket rows
             # are rebuilt by the re-match below, so they need no moving.
@@ -460,45 +490,15 @@ class Store:
             # nothing twice.
             self.con.execute("UPDATE announced SET key = 'ticket::' || key"
                              " WHERE key NOT LIKE 'failure:%' AND key NOT LIKE 'teams:%'")
-            self.con.execute("ALTER TABLE message ADD COLUMN tracker TEXT")
-            self.con.execute("ALTER TABLE message ADD COLUMN url TEXT")
             self.con.execute("DROP INDEX message_ticket")
             self.con.execute("DROP TABLE ticket")
-        if version in (1, 2):
-            # Version 3 keeps the start of a ticket mail's body. Mail read
-            # before has none until a sync reads it again (record).
-            self.con.execute("ALTER TABLE message ADD COLUMN head TEXT")
-        if version in (1, 2, 3):
-            # Version 4 keeps thread headers. Mail stored before has none,
-            # so is its own thread, until a sync reads it again (record).
-            for column in ("in_reply_to", "refs", "thread_id"):
-                self.con.execute(f"ALTER TABLE message ADD COLUMN {column} TEXT")
+        for added, table, column in _ADDED_COLUMNS:
+            # Version 1's ticket table is dropped above, and SCHEMA makes it anew with every column.
+            if version < added and not (version == 1 and table == "ticket"):
+                self.con.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        if version < 4:
+            # A mail stored before version 4 is its own thread until a sync reads it again (record).
             self.con.execute("UPDATE message SET thread_id = message_id")
-        if version in (1, 2, 3, 4):
-            # Version 5 keeps \Answered and \Flagged. Mail stored before
-            # counts as neither until a sync reads it again (record).
-            for column in ("answered", "flagged"):
-                self.con.execute(f"ALTER TABLE message ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
-        if version in (1, 2, 3, 4, 5):
-            # Version 6 marks mail gone from its folder. Mail stored
-            # before is not, until a sync finds it gone (mark_gone).
-            self.con.execute("ALTER TABLE message ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")
-        if version in range(1, 10):
-            # Version 10 keeps a rule's section. Version 1's ticket table
-            # is dropped above, and SCHEMA makes it anew with the column.
-            self.con.execute("ALTER TABLE message ADD COLUMN section TEXT")
-            if version != 1:
-                self.con.execute("ALTER TABLE ticket ADD COLUMN section TEXT")
-        if version in range(1, 11):
-            # Version 11 marks a failure that wants a login. One recorded
-            # before is not marked, until the next sync fails again.
-            self.con.execute("ALTER TABLE run ADD COLUMN error_wants_login INTEGER NOT NULL DEFAULT 0")
-        if version in range(1, 12):
-            # Version 12 keeps the assignee rules read. Version 1's ticket
-            # table is dropped above, and SCHEMA makes it anew with the column.
-            self.con.execute("ALTER TABLE message ADD COLUMN assignee TEXT")
-            if version != 1:
-                self.con.execute("ALTER TABLE ticket ADD COLUMN assignee TEXT")
 
     def _current(self) -> bool:
         """The schema is this version's and the messages were matched with self.rules."""
