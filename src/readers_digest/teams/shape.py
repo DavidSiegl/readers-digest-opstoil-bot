@@ -39,26 +39,30 @@ def _shape(s: str) -> str:
 
 # A chat-service conversation that is a kind, not a person or a chat:
 # 48:notifications (the activity feed), 48:calllogs, 48:mentions and the like.
-_WELL_KNOWN = re.compile(r"48(:|%3A)[A-Za-z]+")
+_WELL_KNOWN = re.compile(r"48(:|%3A)[A-Za-z]+", re.IGNORECASE)
+# A path segment that names a kind of call: a word (users, oauth2, emea) or an API version (v2.0).
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9_-]*|v\d+(\.\d+)*")
+# Within a word, what an id looks like: a GUID's first group, a long number, a long run of hex.
+_ID_IN_WORD = re.compile(r"[0-9a-f]{8}-|\d{5,}|[0-9a-f]{16,}", re.IGNORECASE)
 
 
 def url_pattern(url: str) -> str:
     """The URL with ids and query values replaced: what kind of call it is, not about whom.
 
-    A segment naming a well-known conversation, such as 48:notifications, is kept.
+    The scheme and host are kept, and the names of query parameters. A
+    path segment is kept only when it is empty, a word or an API version with no
+    id in it, or a well-known conversation such as 48:notifications;
+    anything else (an id, an email, a tenant's domain, anything encoded)
+    becomes {id}.
     """
     path, _, query = url.partition("?")
-    segs = ["{id}" if _names_someone(s) and i > 2 else s for i, s in enumerate(path.split("/"))]
+    segs = [s if i <= 2 or _names_a_kind(s) else "{id}" for i, s in enumerate(path.split("/"))]
     keys = [q.split("=", 1)[0] for q in query.split("&") if q]
     return "/".join(segs) + (f"?{'&'.join(f'{k}=…' for k in keys)}" if keys else "")
 
 
-def _names_someone(seg: str) -> bool:
-    # Ids hold a ":" (8:orgid:…, 19:…@thread.v2), a GUID or a long number.
-    if _WELL_KNOWN.fullmatch(seg):
-        return False
-    return ":" in seg or "%3A" in seg or re.search(r"\d{5,}|[0-9a-f]{8}-", seg) is not None
-
+def _names_a_kind(seg: str) -> bool:
+    return seg == "" or bool(_WELL_KNOWN.fullmatch(seg) or (_WORD.fullmatch(seg) and not _ID_IN_WORD.search(seg)))
 
 class Recording:
     """What teams-probe keeps of the client's traffic: the shape of its calls, never what they carry."""
@@ -69,8 +73,9 @@ class Recording:
         # Per reply to a call `api` matches, in arrival order: its method, url_pattern, status, the
         # request's header names (never their values) and the skeleton of its JSON, None if it had none.
         self.calls: list[dict] = []
-        # Per request with a method not in READS, on any host, in the order the client made them, whether
-        # it was blocked or went through: its method and url_pattern.
+        # Per HTTP request with a method not in READS, on any host, in the order the client made them,
+        # whether it was blocked or went through: its method and url_pattern. What the client sends over a
+        # WebSocket is not a request and is not here.
         self.writes: list[dict] = []
 
     def request(self, method: str, url: str) -> None:

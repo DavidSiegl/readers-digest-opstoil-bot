@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "readers-digest-opstoil-bot"
-version = "0.18.1"
+version = "0.19.0"
 description = "A daily digest of your open tickets, new mail and Teams chats, triaged by a language model of your choice, read without changing a thing"
 readme = "README.md"
 license = "MIT"

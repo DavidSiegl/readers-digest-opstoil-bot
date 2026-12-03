@@ -105,8 +105,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("check", help="test the setup: the config, each account's password, login and folders, Teams,"
                                  " the review command; reads no mail")
     sub.add_parser("teams-login", help="log in to Teams in the tool's own browser profile (opens a window)")
-    sub.add_parser("teams-probe", help="for development: record the shape of Teams' chat calls and every write"
-                                       " the client makes, no content, into teams-probe.json next to the state db")
+    sub.add_parser("teams-probe", help="for development: record the shape of Teams' chat calls and every HTTP"
+                                       " write the client makes, no content, into teams-probe.json next to the"
+                                       " state db")
 
     args = p.parse_args(argv)
     if args.command == "gui":

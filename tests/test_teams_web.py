@@ -28,11 +28,18 @@ def web(monkeypatch):
         fake.sync_playwright = None
         monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
         monkeypatch.setitem(sys.modules, "playwright.sync_api", fake)
-    monkeypatch.delitem(sys.modules, "readers_digest.teams.web", raising=False)
-    # The import sets the package's `web` too, which `from readers_digest.teams import web` would find later.
-    monkeypatch.setattr(readers_digest.teams, "web", None, raising=False)
-    monkeypatch.delattr(readers_digest.teams, "web")
+    # Later tests must find web as it was before: missing when Playwright is, and then neither in
+    # sys.modules nor as the package's `web`, which `from readers_digest.teams import web` reads.
+    module = sys.modules.pop("readers_digest.teams.web", None)
+    attr = getattr(readers_digest.teams, "web", None)
     yield importlib.import_module("readers_digest.teams.web")
+    sys.modules.pop("readers_digest.teams.web", None)
+    if hasattr(readers_digest.teams, "web"):
+        delattr(readers_digest.teams, "web")
+    if module is not None:
+        sys.modules["readers_digest.teams.web"] = module
+    if attr is not None:
+        readers_digest.teams.web = attr
 
 
 class Context:
@@ -98,3 +105,12 @@ def test_the_reader_lets_only_reads_through_to_the_chat_service(web):
     assert done == [("GET", "continue"), ("HEAD", "continue"), ("OPTIONS", "continue"), ("PUT", "abort"),
                     ("POST", "abort")]
     assert re.match(web.CHATSVC, CHATS)
+
+
+def test_after_the_web_tests_web_is_as_before():
+    # Runs after the tests above, in file order: Playwright missing here means web is not importable.
+    try:
+        importlib.import_module("playwright.sync_api")
+    except ImportError:
+        assert "readers_digest.teams.web" not in sys.modules
+        assert not hasattr(readers_digest.teams, "web")

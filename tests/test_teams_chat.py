@@ -171,6 +171,21 @@ def test_url_pattern_names_a_kind_of_conversation_but_not_a_persons():
     assert url_pattern(base + "48%3Anotifications/messages") == base + "48%3Anotifications/messages"
     assert url_pattern(base + "8:orgid:0000-aaaa/messages") == base + "{id}/messages"
     assert url_pattern(base + "48:calllogs9/messages") == base + "{id}/messages"
+    assert url_pattern(base + "48%3anotifications/messages") == base + "48%3anotifications/messages"
+    assert url_pattern(base + "8%3aorgid%3aalice/messages") == base + "{id}/messages"
+
+
+@pytest.mark.parametrize("url, pattern", [
+    ("https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token",
+     "https://login.microsoftonline.com/{id}/oauth2/v2.0/token"),
+    ("https://x.example/api/mt/emea/beta/users/alice@contoso.com/properties",
+     "https://x.example/api/mt/emea/beta/users/{id}/properties"),
+    ("https://x.example/api/v1/devices/A1B2C3D4-AAAA-BBBB-CCCC-DDDDEEEEFFFF", "https://x.example/api/v1/devices/{id}"),
+    ("https://x.example/api/v1/devices/a1b2c3d4e5f60718a1b2c3d4e5f60718", "https://x.example/api/v1/devices/{id}"),
+    ("https://x.example/api/v1/", "https://x.example/api/v1/"),
+])
+def test_url_pattern_keeps_only_words_that_name_a_kind_of_call(url, pattern):
+    assert url_pattern(url) == pattern
 
 
 def test_a_recording_lists_every_write_on_any_host_and_keeps_only_chat_replies_whole():

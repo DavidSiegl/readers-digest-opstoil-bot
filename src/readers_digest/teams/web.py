@@ -292,7 +292,7 @@ def _text(page: Page) -> str:
 
 
 def probe(db: Path, settings: TeamsSettings, out: Path, wait_s: int = PROBE_WAIT_S) -> tuple[int, int]:
-    """Record in `out` the shape of the client's chat and channel calls and of every write it makes.
+    """Record in `out` the shape of the client's chat and channel calls and of every HTTP write it makes.
 
     For fixing the reader when Microsoft changes what Teams sends, and for
     finding what the client writes (shape.Recording says what is kept:
