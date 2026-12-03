@@ -271,18 +271,27 @@ def test_a_changed_uidvalidity_backfills_again(cfg):
 # --- bodies -----------------------------------------------------------------
 
 
-def test_a_tickets_folder_never_fetches_bodies(cfg):
-    server = FakeServer({"Tickets": {1: msg(1)}})
-    [m] = by_folder(run(server, cfg))["Tickets"].mails
-    assert fetched(server, imap.BODY_ITEMS) == []
+def test_a_tickets_folder_keeps_the_start_of_each_body_as_its_head_however_old(cfg):
+    body = "Status: Resolved\r\n" + "x" * imap.BODY_HEAD_CHARS
+    server = FakeServer({"Tickets": {1: msg(5, body=body)}})
+    [m] = by_folder(run(server, cfg, retention_days=1))["Tickets"].mails
+    assert fetched(server, imap.BODY_ITEMS) == ["1"]
     assert (m.role, m.body_text, m.body_note) == ("tickets", None, None)
+    assert m.head == ("Status: Resolved\n" + "x" * imap.BODY_HEAD_CHARS)[:imap.BODY_HEAD_CHARS]
+
+
+def test_a_tickets_folder_mail_over_max_body_bytes_gets_no_head_and_no_note(cfg):
+    server = FakeServer({"Tickets": {1: msg(1)}})
+    [m] = by_folder(run(server, cfg, max_body_bytes=10))["Tickets"].mails
+    assert fetched(server, imap.BODY_ITEMS) == []
+    assert (m.head, m.body_text, m.body_note) == (None, None, None)
 
 
 def test_a_mail_folder_fetches_recent_bodies(cfg):
     server = FakeServer({"INBOX": {1: msg(1, body="Hello there\r\n")}})
     [m] = by_folder(run(server, cfg))["INBOX"].mails
     assert fetched(server, imap.BODY_ITEMS) == ["1"]
-    assert (m.role, m.body_text, m.body_note) == ("mail", "Hello there", None)
+    assert (m.role, m.body_text, m.body_note, m.head) == ("mail", "Hello there", None, None)
 
 
 def test_a_mail_older_than_retention_gets_a_note_instead_of_its_body(cfg):

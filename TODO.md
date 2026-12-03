@@ -45,17 +45,12 @@ Features a fuller version could have; none is started.
   paths. The README says only what is enforced.
   Closed by blocking every non-GET to Teams hosts except what sign-in and
   token refresh need, found with `teams-probe` against a real tenant.
-- **A ticket's state must be in its subject.** The rules read only
-  Subject and From, and a `tickets` folder's text is never fetched, so a
-  tracker's subjects must name id, state and category. Most trackers'
-  do not: GitHub, GitLab and Jira
-  Cloud put a state change in the body ("Closed #12 as completed"), and
-  Bugzilla and Redmine in headers (`X-Bugzilla-Status`,
-  `X-Redmine-Issue-Status`). With those, every ticket stays open until
-  `window_days` hides it. Closed by rules
-  that can also match named headers and the head of the body, with that
-  text kept for re-matching (`retention_days` would otherwise stop a rule
-  change from re-reading the past).
+- **A ticket's state cannot come from a header.** Rules read Subject,
+  From and the start of the body, but no other header, so Bugzilla's and
+  Redmine's tickets, whose state is in `X-Bugzilla-Status` and
+  `X-Redmine-Issue-Status`, stay open until `window_days` hides them.
+  Closed by rules that can also match named headers, kept for re-matching
+  as the body's start is.
 - **One rule cannot cover several GitHub repositories.** Issue numbers
   start again in each repository, but a rule's `tracker` is fixed, so
   issue 12 of two repositories read by one rule fold into one ticket. The

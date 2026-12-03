@@ -122,8 +122,10 @@ library of Python 3.12 or later; the tests run on 3.12 alone.
   clipboard when you click its button; sending it is up to you.
 
 What it keeps: a SQLite database in `~/.local/state/readers-digest/`
-(mode 0600) with the headers of the mail it read, and the text of non-ticket
-mail and of chat messages for `retention_days` (default 7).
+(mode 0600) with the headers of the mail it read, the text of non-ticket
+mail and of chat messages for `retention_days` (default 7), and the first
+2000 characters of each ticket notification's text for as long as it keeps
+the notification.
 
 ## Install
 
@@ -178,7 +180,10 @@ have to write yourself:
 - **Subject rules.** One `[[rule]]` per kind of notification subject: a
   regular expression with named groups for the ticket's id and, where the
   subject has them, its title, state and category, plus an optional URL
-  template for a link that can use any of the groups. A `tracker` names
+  template for a link that can use any of the groups. A rule's optional
+  `body` pattern reads the state, title or category from the start of a
+  ticket notification's text, for systems whose subjects do not say it
+  (GitHub's "Closed #12 as completed"). A `tracker` names
   the ticket system, so request 12 of a helpdesk and issue 12 on GitHub
   stay two tickets; rules that name none share one, as every rule did
   before 0.4.0. The first rule that matches wins. Try one on a real
@@ -189,7 +194,9 @@ have to write yourself:
   ```
 
   Changing the rules needs no rebuild: the next run reads every stored
-  subject again with the new rules.
+  subject and body start again with the new rules. Notifications stored by
+  a version before 0.7.0 have no body start until `sync --rescan` reads them
+  again, which fills it in for those within `backfill_days`.
 - **Focus.** `[digest] focus` is a regular expression on the category, so the
   digest shows only your team's queues; `show --all` shows every ticket.
 
@@ -207,7 +214,7 @@ readers-digest show      # prints the digest and writes digest.md
 | `sync` | Read new mail from every account (and Teams, if enabled) into the state db. An account whose login fails does not stop the others. |
 | `show` | Print the digest and write `digest.md` next to the state db. `--notify` sends a desktop notification for what is new; `--all` ignores focus. |
 | `review` | Send the mail and chats not reviewed yet to `[review] command`, store a tag for each, write `review.md`. |
-| `match SUBJECT` | Say which rule reads a subject and what it reads; exit 1 when none does. |
+| `match SUBJECT` | Say which rule reads a subject and what it reads; exit 1 when none does. `--from` gives the sender, `--body TEXT` or `--body-file PATH` the body for `body` patterns. |
 | `unparsed` | List the unparsed mail of tickets folders by sender, grouped by the words its subjects start with, largest group first, for writing the rules it lacks. `--days N` looks at the last N days only; `--suggest` adds a `[[rule]]` to start from after each group, with how many of its subjects that rule matches. |
 | `prune --days N` | Delete what has been quiet for N days, then shrink the db. `--dry-run` only says what would go. |
 | `gui` | Open the window with a tray icon. |

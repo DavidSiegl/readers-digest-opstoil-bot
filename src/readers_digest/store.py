@@ -6,8 +6,12 @@ that ticket's whole history in Date: order whenever a mail about it
 arrives. So the order mail arrives in never matters, and a ticket's row is
 the same however its mail was read.
 
+A tickets folder's mail keeps the start of its body (`head`) for as long
+as the mail itself, past the expiry of mail text, so that a rule's body
+pattern can read it again whenever the rules change.
+
 The rules' fingerprint is stored too. A Store opened with different rules
-matches every stored subject again and refolds every ticket before it does
+matches every stored message again and refolds every ticket before it does
 anything else, so a rule fixed in the config also fixes the mail it used to
 misread, with nothing to remember to run.
 """
@@ -28,9 +32,11 @@ from readers_digest.teams.chat import Conversation, Message
 SCHEMA = """
 -- Every mail a sync read, once, by Message-ID: a mail in two folders is kept
 -- as the first one read. kind to url are what the rules made of the subject
--- (rules.Match), all NULL but kind when no rule matched. body_text is NULL
--- when the text was not fetched or has expired; body_note then says why,
--- unless the mail is in a tickets folder, whose text is never fetched.
+-- and head (rules.Match), all NULL but kind when no rule matched. body_text
+-- is NULL when the text was not fetched or has expired; body_note then says
+-- why, unless the mail is in a tickets folder, whose text is never kept.
+-- head is the start of the text of the mail as read from a tickets folder
+-- (Mail.head), never expired; NULL until a tickets folder gave one.
 CREATE TABLE IF NOT EXISTS message (
     message_id TEXT PRIMARY KEY,
     account    TEXT NOT NULL,
@@ -41,6 +47,7 @@ CREATE TABLE IF NOT EXISTS message (
     subject    TEXT NOT NULL,
     body_text  TEXT,
     body_note  TEXT,
+    head       TEXT,
     kind       TEXT NOT NULL,
     ticket_id  TEXT,
     title      TEXT,
@@ -144,7 +151,7 @@ CREATE TABLE IF NOT EXISTS meta (
 # and unchanged rules runs none of SCHEMA. A change to a table that exists
 # also needs a step in _upgrade that takes an older db's rows there; an added
 # one needs none, since _upgrade runs SCHEMA on any older db.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -161,6 +168,9 @@ class Mail:
     subject: str
     body_text: str | None = None
     body_note: str | None = None
+    # The start of the text of a tickets folder's mail, for rules' body
+    # patterns; None for a mail folder's mail, and when it was not fetched.
+    head: str | None = None
 
 
 @dataclass(frozen=True)
@@ -329,6 +339,10 @@ class Store:
                 self.con.execute("ALTER TABLE message ADD COLUMN url TEXT")
                 self.con.execute("DROP INDEX message_ticket")
                 self.con.execute("DROP TABLE ticket")
+            if version in (1, 2):
+                # Version 3 keeps the start of a ticket mail's body. Mail read
+                # before has none until a sync reads it again (record).
+                self.con.execute("ALTER TABLE message ADD COLUMN head TEXT")
             for statement in _statements(SCHEMA):
                 self.con.execute(statement)
             self.con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -344,43 +358,53 @@ class Store:
         return stored is not None and stored[0] == self.rules.fingerprint
 
     def _rematch(self) -> None:
-        """Match every stored subject with self.rules and refold every ticket. Inside a transaction."""
-        rows = self.con.execute("SELECT message_id, role, sender, subject FROM message").fetchall()
-        for r in rows:
-            self.con.execute(
-                "UPDATE message SET kind = ?, ticket_id = ?, title = ?, state = ?, category = ?, rule = ?,"
-                " tracker = ?, url = ? WHERE message_id = ?",
-                (*_matched(self.rules, r["role"], r["sender"], r["subject"]), r["message_id"]),
-            )
+        """Match every stored message with self.rules and refold every ticket. Inside a transaction."""
+        for r in self.con.execute("SELECT message_id, role, sender, subject, head FROM message").fetchall():
+            self._match_again(r)
         self.con.execute("DELETE FROM ticket")
         keys = self.con.execute("SELECT DISTINCT tracker, ticket_id FROM message WHERE ticket_id IS NOT NULL")
         _refold(self.con, {(r[0], r[1]) for r in keys})
         self.con.execute("INSERT INTO meta (key, value) VALUES ('rules', ?)"
                          " ON CONFLICT (key) DO UPDATE SET value = excluded.value", (self.rules.fingerprint,))
 
+    def _match_again(self, r: sqlite3.Row) -> "_Matched":
+        """Match stored message `r` (message_id, role, sender, subject, head) again, update its row, return that."""
+        matched = _matched(self.rules, r["role"], r["sender"], r["subject"], r["head"])
+        self.con.execute(
+            "UPDATE message SET kind = ?, ticket_id = ?, title = ?, state = ?, category = ?, rule = ?,"
+            " tracker = ?, url = ? WHERE message_id = ?",
+            (*matched, r["message_id"]),
+        )
+        return matched
+
     def record(self, mails: Iterable[Mail], cursor: Cursor | None = None) -> int:
         """Store the mails not stored yet, refold the tickets they are about, and move `cursor`, atomically.
 
         A mail whose Message-ID is stored already is skipped, whatever
-        folder it is in. Returns how many were new. Raises ValueError for a
-        mail whose sent_at has no timezone.
+        folder it is in, except that a head it brings is kept when the
+        stored mail has none, and the mail matched again with it: so
+        reading old mail again (sync --rescan) gives it the head that mail
+        stored before heads existed lacks. Returns how many were new.
+        Raises ValueError for a mail whose sent_at has no timezone.
         """
         new = 0
-        touched = set()
+        touched: set[tuple[str, str]] = set()
         with self._transaction():
             for m in mails:
-                matched = _matched(self.rules, m.role, m.sender, m.subject)
+                matched = _matched(self.rules, m.role, m.sender, m.subject, m.head)
                 c = self.con.execute(
                     "INSERT INTO message (message_id, account, folder, role, sent_at, sender, subject, body_text,"
-                    " body_note, kind, ticket_id, title, state, category, rule, tracker, url)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (message_id) DO NOTHING",
+                    " body_note, head, kind, ticket_id, title, state, category, rule, tracker, url)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    " ON CONFLICT (message_id) DO NOTHING",
                     (m.message_id, m.account, m.folder, m.role, _utc(m.sent_at), m.sender, m.subject,
-                     m.body_text, m.body_note, *matched),
+                     m.body_text, m.body_note, m.head, *matched),
                 )
                 if c.rowcount:
                     new += 1
-                    if matched.ticket_id is not None:
-                        touched.add((matched.tracker, matched.ticket_id))
+                    touched |= _ticket_keys((matched.tracker, matched.ticket_id))
+                elif m.head is not None:
+                    touched |= self._add_head(m.message_id, m.head)
             _refold(self.con, touched)
             if cursor is not None:
                 self.con.execute(
@@ -390,6 +414,21 @@ class Store:
                     (cursor.account, cursor.folder, cursor.uidvalidity, cursor.last_uid),
                 )
         return new
+
+    def _add_head(self, message_id: str, head: str) -> set[tuple[str, str]]:
+        """Give stored message `message_id` `head` if it has none, and match it again.
+
+        Returns the (tracker, ticket id) of the tickets it was about before
+        and after, for refolding; none when it had a head already.
+        """
+        r = self.con.execute(
+            "UPDATE message SET head = ? WHERE message_id = ? AND head IS NULL"
+            " RETURNING message_id, role, sender, subject, head, tracker, ticket_id",
+            (head, message_id)).fetchone()
+        if r is None:
+            return set()
+        matched = self._match_again(r)
+        return _ticket_keys((r["tracker"], r["ticket_id"]), (matched.tracker, matched.ticket_id))
 
     def cursor(self, account: str, folder: str) -> Cursor | None:
         """Where the last sync of `account`'s `folder` stopped; None when it has never been read."""
@@ -594,13 +633,18 @@ class _Matched(NamedTuple):
     url: str | None
 
 
-def _matched(rules: Rules, role: str, sender: str, subject: str) -> _Matched:
+def _matched(rules: Rules, role: str, sender: str, subject: str, head: str | None) -> _Matched:
     """What `rules` make of a message, as its columns."""
-    m: Match | None = rules.match(subject, sender)
+    m: Match | None = rules.match(subject, sender, head or "")
     if m is None:
         kind = Kind.MAIL if role == "mail" else Kind.UNPARSED
         return _Matched(kind.value, None, None, None, None, None, None, None)
     return _Matched(m.kind.value, m.ticket, m.title, m.state, m.category, m.rule, m.tracker, m.url)
+
+
+def _ticket_keys(*keys: tuple[str | None, str | None]) -> set[tuple[str, str]]:
+    """The (tracker, ticket id) pairs of `keys` that name a ticket; a message no rule matched has None for both."""
+    return {(tracker, tid) for tracker, tid in keys if tracker is not None and tid is not None}
 
 
 def _refold(con: sqlite3.Connection, keys: set[tuple[str, str]]) -> None:
@@ -640,7 +684,7 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
 
 def _mail(r: sqlite3.Row) -> Mail:
     return Mail(r["message_id"], r["account"], r["folder"], r["role"], _dt(r["sent_at"]), r["sender"],
-                   r["subject"], r["body_text"], r["body_note"])
+                   r["subject"], r["body_text"], r["body_note"], r["head"])
 
 
 def _statements(script: str) -> Iterator[str]:

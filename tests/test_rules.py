@@ -96,4 +96,36 @@ def test_fingerprint_changes_with_what_matching_depends_on_only():
     assert Rules([rule(tracker="other")]).fingerprint != base
     assert Rules([rule(url="https://x/{ticket}")]).fingerprint != base
     assert Rules([rule(state="Open")]).fingerprint != base
+    assert Rules([rule(body=re.compile(r"(?P<state>x)"))]).fingerprint != base
+    assert Rules([rule(body=re.compile(r"(?P<state>x)", re.M))]).fingerprint != (
+        Rules([rule(body=re.compile(r"(?P<state>x)"))]).fingerprint)
     assert Rules([rule(pattern=r"^\[(?P<ticket>T-\d+)\]")]).fingerprint != base
+
+
+def test_a_body_pattern_fills_in_what_the_subject_did_not_give_and_the_subject_wins():
+    body = re.compile(r"^Status: (?P<state>.+)$|^Component: (?P<category>.+)$|^Title: (?P<title>.+)$",
+                      re.IGNORECASE | re.MULTILINE)
+    rules = Rules([rule(body=body, state="Open")])
+    m = rules.match("[T-1] Disk full", head="Hello\nStatus: Resolved\n")
+    assert (m.title, m.state, m.category) == ("Disk full", "Resolved", None)
+    m = rules.match("[T-1] Disk full", head="Title: other\nComponent: Ops")
+    assert (m.title, m.state, m.category) == ("Disk full", "Open", None)
+
+
+def test_a_body_group_fills_in_one_the_subject_left_out_or_empty():
+    body = re.compile(r"Component: (?P<category>\w+)", re.IGNORECASE)
+    rules = Rules([rule(pattern=r"^\[(?P<ticket>T-\d+)\] (?P<title>.*?)(?P<category>\s*)$", body=body)])
+    assert rules.match("[T-1] Disk full", head="Component: Ops").category == "Ops"
+
+
+def test_a_rule_matches_on_its_subject_alone_when_its_body_pattern_does_not():
+    rules = Rules([rule(body=re.compile(r"Status: (?P<state>\w+)"))])
+    m = rules.match("[T-1] Disk full", head="nothing here")
+    assert (m.ticket, m.state) == ("T-1", None)
+    assert rules.match("[T-1] Disk full").state is None
+    assert rules.match("nothing", head="Status: Closed") is None
+
+
+def test_a_body_pattern_must_name_a_group_it_can_fill_in():
+    with pytest.raises(ValueError, match="body pattern names none"):
+        Rules([rule(body=re.compile(r"Status: (?P<status>\w+)"))])

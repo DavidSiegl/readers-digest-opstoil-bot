@@ -247,3 +247,23 @@ def test_a_zip_archive_runs_the_cli_and_knows_it_is_one(home, tmp_path):
     run = subprocess.run([sys.executable, "-c", "import readers_digest; print(readers_digest.ARCHIVE)"],
                          capture_output=True, text=True, env=env, cwd=tmp_path)
     assert run.stdout.strip() == str(tmp_path / "current.pyz"), run.stderr
+
+
+BODY_RULE = """
+[[rule]]
+name = "jira"
+subject = '^\\[JIRA\\] \\((?P<ticket>[A-Z]+-\\d+)\\) (?P<title>.+)$'
+body = '(?m)^Status: (?P<state>.+)$'
+"""
+
+
+def test_match_reads_a_body_given_inline_or_from_a_file(home, capsys):
+    with open(home / "config.toml", "a") as f:
+        f.write(BODY_RULE)
+    assert main(home, "match", "[JIRA] (OPS-7) Disk full", "--body", "Hi\r\nStatus: Done\r\n") == 0
+    assert "state:    Done" in capsys.readouterr().out
+    (home / "body.txt").write_text("Status: Closed\n")
+    assert main(home, "match", "[JIRA] (OPS-7) Disk full", "--body-file", str(home / "body.txt")) == 0
+    assert "state:    Closed" in capsys.readouterr().out
+    assert main(home, "match", "[JIRA] (OPS-7) Disk full", "--body-file", str(home / "missing.txt")) == 1
+    assert "cannot read --body-file" in capsys.readouterr().err

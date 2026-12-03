@@ -30,6 +30,9 @@ HEADER_ITEMS = "(RFC822.SIZE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-
 BODY_ITEMS = "(BODY.PEEK[])"
 FETCH_CHUNK = 200
 BODY_CHUNK = 20
+# Characters of a tickets folder's mail's text kept as its head (store.Mail.head):
+# enough for the lines a ticket system puts first, such as a changed status.
+BODY_HEAD_CHARS = 2000
 
 # IMAP dates use English month names whatever the locale, so %b won't do.
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -104,8 +107,10 @@ def fetch(
     without a usable one reads the last backfill_days. Every sync also
     re-reads the last overlap_days. The text of a `mail` folder's mail is
     fetched only within retention_days and under max_body_bytes; otherwise
-    its body_note says why not. A folder the server refuses or answers
-    oddly gets a result with its failure, and the others are still read.
+    its body_note says why not. Of a `tickets` folder's mail, the start of
+    the text is kept as its head, however old, if under max_body_bytes. A
+    folder the server refuses or answers oddly gets a result with its
+    failure, and the others are still read.
     Raises SourceError as session() does, and "IMAP" when the connection
     breaks while reading. `connect` stands in for opening the connection
     in tests.
@@ -198,36 +203,27 @@ def _fetch_folder(m: imaplib.IMAP4, a: Account, f: Folder, cursor: Cursor | None
         newer = {u for u in _search(m, f, "UID", f"{cursor.last_uid + 1}:*") if u > cursor.last_uid}
         uids = newer | _search(m, f, "SINCE", _imap_date(today - timedelta(days=s.overlap_days)))
 
-    # Headers of every mail, and for a mail folder the list of which bodies to fetch.
-    keep_text_from = datetime.combine(today - timedelta(days=s.retention_days), time(0), UTC)
+    # Headers of every mail, and which bodies to fetch. A ticket mail's head
+    # is kept however old the mail, since a rule change re-reads it.
+    keep_text_from = None
+    if f.role is Role.MAIL:
+        keep_text_from = datetime.combine(today - timedelta(days=s.retention_days), time(0), UTC)
     mails: dict[int, Mail] = {}
+    want = []
     skipped = []
-    ordered = sorted(uids)
-    for i in range(0, len(ordered), FETCH_CHUNK):
-        typ, data = m.uid("FETCH", ",".join(map(str, ordered[i : i + FETCH_CHUNK])), HEADER_ITEMS)
-        require_ok(typ, data, f"UID FETCH in {f.name}")
-        for uid, raw, meta in _fetched_literals(data):
-            mail, why = _headers(raw, a.name, f)
-            if mail is None:
-                skipped.append(f"{a.name}/{f.name} UID {uid}: {why}")
-                continue
-            if f.role is Role.MAIL:
-                size = _SIZE.search(meta)
-                mail = replace(mail, body_note=_why_no_body(mail, int(size[1]) if size else None, keep_text_from, s))
-            mails[uid] = mail
-
-    # Bodies, only of mail folders: a ticket notification's text adds nothing its subject does not say.
-    want = sorted(uid for uid, mail in mails.items() if f.role is Role.MAIL and mail.body_note is None)
-    for i in range(0, len(want), BODY_CHUNK):
-        typ, data = m.uid("FETCH", ",".join(map(str, want[i : i + BODY_CHUNK])), BODY_ITEMS)
-        require_ok(typ, data, f"UID FETCH body in {f.name}")
-        for uid, raw, _ in _fetched_literals(data):
-            if uid in mails:
-                text, note = _body(raw, s.max_body_chars)
-                mails[uid] = replace(mails[uid], body_text=text, body_note=note)
-    for uid in want:
-        if mails[uid].body_text is None and mails[uid].body_note is None:
-            mails[uid] = replace(mails[uid], body_note="body missing from FETCH reply")
+    for uid, raw, meta in _fetch(m, sorted(uids), HEADER_ITEMS, FETCH_CHUNK, f"UID FETCH in {f.name}"):
+        mail, why = _headers(raw, a.name, f)
+        if mail is None:
+            skipped.append(f"{a.name}/{f.name} UID {uid}: {why}")
+            continue
+        size = _SIZE.search(meta)
+        no_body = _why_no_body(mail, int(size[1]) if size else None, keep_text_from, s)
+        if f.role is Role.MAIL:
+            mail = replace(mail, body_note=no_body)
+        if no_body is None:
+            want.append(uid)
+        mails[uid] = mail
+    mails |= _with_bodies(m, f, {uid: mails[uid] for uid in want}, s)
 
     last = max(uids, default=None)
     if not backfilled:
@@ -236,9 +232,64 @@ def _fetch_folder(m: imaplib.IMAP4, a: Account, f: Folder, cursor: Cursor | None
     return FolderResult(a.name, f.name, [mails[u] for u in sorted(mails)], new_cursor, backfilled, skipped)
 
 
-def _why_no_body(mail: Mail, size: int | None, keep_text_from: datetime, s: SyncSettings) -> str | None:
-    """Why the text of `mail`, of `size` bytes, is not fetched; None when it is."""
-    if mail.sent_at < keep_text_from:
+def _with_bodies(m: imaplib.IMAP4, f: Folder, mails: dict[int, Mail], s: SyncSettings) -> dict[int, Mail]:
+    """`mails`, by UID, each with the text of its body fetched from folder `f`, which `m` has open.
+
+    A mail folder's mail gets body_text, cut at max_body_chars, or a
+    body_note saying why it has none; a tickets folder's mail gets the
+    first BODY_HEAD_CHARS characters as its head, or stays without one.
+    Raises SourceError as require_ok does.
+    """
+    out = dict(mails)
+    for uid, raw, _ in _fetch(m, sorted(mails), BODY_ITEMS, BODY_CHUNK, f"UID FETCH body in {f.name}"):
+        if uid in out:
+            out[uid] = _with_text(out[uid], f.role, *_body(raw), s.max_body_chars)
+    if f.role is Role.MAIL:
+        for uid, mail in out.items():
+            if mail.body_text is None and mail.body_note is None:
+                out[uid] = replace(mail, body_note="body missing from FETCH reply")
+    return out
+
+
+def _with_text(mail: Mail, role: Role, text: str | None, note: str | None, max_chars: int) -> Mail:
+    """`mail` of a folder with `role` given its body's `text`, or None and the `note` saying why there is none.
+
+    As _with_bodies says: body_text cut at `max_chars` and body_note for a
+    mail folder's mail, head for a tickets folder's.
+    """
+    if role is Role.TICKETS:
+        return mail if not text else replace(mail, head=head(text))
+    if text is not None and len(text) > max_chars:
+        text = text[:max_chars] + "\n[truncated]"
+    return replace(mail, body_text=text, body_note=note)
+
+
+def _fetch(m: imaplib.IMAP4, uids: list[int], items: str, chunk: int, what: str) -> Iterator[tuple[int, bytes, bytes]]:
+    """UID FETCH `items` of `uids` in the open folder, `chunk` UIDs a command, as _fetched_literals gives them.
+
+    Raises SourceError naming `what` for a command the server does not answer OK.
+    """
+    for i in range(0, len(uids), chunk):
+        typ, reply = m.uid("FETCH", ",".join(map(str, uids[i : i + chunk])), items)
+        require_ok(typ, reply, what)
+        yield from _fetched_literals(reply)
+
+
+def head(text: str) -> str:
+    """The head kept of a tickets folder's mail (store.Mail.head) whose body has the plain text `text`.
+
+    That is its first BODY_HEAD_CHARS characters, with line ends made "\\n"
+    and surrounding white space removed first.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()[:BODY_HEAD_CHARS]
+
+
+def _why_no_body(mail: Mail, size: int | None, keep_text_from: datetime | None, s: SyncSettings) -> str | None:
+    """Why the text of `mail`, of `size` bytes, is not fetched; None when it is.
+
+    `keep_text_from` is the oldest Date: whose text is fetched; None for no limit.
+    """
+    if keep_text_from is not None and mail.sent_at < keep_text_from:
         return f"older than {s.retention_days} days"
     if size is None:
         return "size unknown"
@@ -297,7 +348,7 @@ def _headers(raw: bytes, account: str, f: Folder) -> tuple[Mail | None, str]:
     return Mail(message_id, account, f.name, f.role.value, sent_at, sender, subject), ""
 
 
-def _body(raw: bytes, max_chars: int) -> tuple[str | None, str | None]:
+def _body(raw: bytes) -> tuple[str | None, str | None]:
     """(text, or None and why not) of a whole message: its text/plain part, or else its HTML part as text.
 
     Attachments are never kept.
@@ -317,10 +368,7 @@ def _body(raw: bytes, max_chars: int) -> tuple[str | None, str | None]:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if part.get_content_subtype() == "html":
         text = html_to_text(text)
-    text = text.strip()
-    if len(text) > max_chars:
-        text = text[:max_chars] + "\n[truncated]"
-    return text, None
+    return text.strip(), None
 
 
 def _part_text(part: Message) -> str:
