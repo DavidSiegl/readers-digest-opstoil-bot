@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from conftest import ALERT_RULE, mail_key, tag_thread
+from conftest import ALERT_REMINDER_RULE, ALERT_RULE, mail_key, tag_thread
 
 from readers_digest.config import parse
 from readers_digest.digest import collect
@@ -263,6 +263,17 @@ def test_a_section_is_a_group_of_its_open_tickets_then_those_closed_since(tmp_pa
                                                         ("ticket:am:OldDisk", None)]
     assert page.count == 1 and "ticket:am:HighCPU" in v.actions
     assert all(r.key == "" or "am:" not in r.key for g in page.groups if g.title != "Alerts" for r in g.rows)
+
+
+def test_a_sections_ticket_that_opened_since_is_new_and_its_reminders_light_the_tray(tmp_path):
+    cfg = _cfg(rules=ALERT_RULE + ALERT_REMINDER_RULE)
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([_mail("<1@x>", "[FIRING:1] HighCPU", NOW - timedelta(hours=3)),
+                      _mail("<2@x>", "Still firing: HighCPU", NOW - timedelta(hours=2))])
+        v = _view(store, cfg)
+    [row] = [r for g in _page(v, "tickets").groups if g.title == "Alerts" for r in g.rows]
+    assert model.Badge("new") in row.badges
+    assert "reminders ticket:am:HighCPU 1" in v.actions
 
 
 def test_open_rows_offer_snooze_and_closed_rows_do_not(store):

@@ -145,7 +145,7 @@ def _actions(d: Digest) -> frozenset[str]:
     """
     out = {x.key for x in d.new}
     out.update(k for sec in d.sections for x in sec.open if (k := opening_key(x, d)) is not None)
-    out.update(f"reminders {x.key} {x.reminders}" for _, xs in d.open_by_state for x in xs if x.reminders)
+    out.update(f"reminders {x.key} {x.reminders}" for x in _open(d) if x.reminders)
     out.update(f"mail {x.key} {x.latest.message_id}"
                for _, _, xs in d.mail for x in xs if mail_group(x, d.tags.get(x.key)) == 0)
     if d.teams_enabled:
@@ -154,6 +154,11 @@ def _actions(d: Digest) -> frozenset[str]:
         if st.failed and (name == "mail" or d.teams_enabled):
             out.add(f"{name} failed {st.last_error_at.isoformat()}")
     return frozenset(out)
+
+
+def _open(d: Digest) -> list[Ticket]:
+    # The open tickets the window lists, in Open's groups or a section's.
+    return [x for _, xs in d.open_by_state for x in xs] + [x for sec in d.sections for x in sec.open]
 
 
 def _banners(d: Digest, t) -> tuple[str, ...]:
@@ -170,7 +175,8 @@ def _banners(d: Digest, t) -> tuple[str, ...]:
 
 
 def _tickets(d: Digest, t, day) -> Page:
-    new = {x.key for x in d.new}
+    # A section's ticket is new each time it opens, as _actions announces it.
+    new = {x.key for x in d.new} | {x.key for sec in d.sections for x in sec.open if opening_key(x, d) is not None}
     changed = {x.key for x in d.changed}
     stale = {x.key for x in d.stale}
     groups = [Group(f"New since {t(d.since)}", tuple(_open_row(x, d, new, changed, stale) for x in d.new)),
@@ -185,8 +191,7 @@ def _tickets(d: Digest, t, day) -> Page:
                         tuple(_open_row(x, d, new, changed, stale) for x in d.stale)))
     groups.append(Group("Snoozed", tuple(_snoozed_row(x, s, d, day) for x, s in d.snoozed), folded=True))
     groups.append(Group(f"Closed since {t(d.since)}", tuple(_closed_row(x, d) for x in d.closed), folded=True))
-    n_open = sum(len(xs) for _, xs in d.open_by_state) + sum(len(sec.open) for sec in d.sections)
-    return Page("tickets", "Tickets", "view-list-symbolic", tuple(groups), n_open)
+    return Page("tickets", "Tickets", "view-list-symbolic", tuple(groups), len(_open(d)))
 
 
 def snooze_choices(now: datetime, tz: tzinfo | None = None) -> tuple[tuple[str, datetime | None], ...]:

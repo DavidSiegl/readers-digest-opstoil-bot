@@ -1,6 +1,6 @@
 import subprocess
 
-from conftest import ALERT_RULE, at, mail, make_config
+from conftest import ALERT_RULE, CONFIG, at, mail, make_config
 
 from readers_digest.notify import decide, send
 from readers_digest.store import Source, Store
@@ -84,3 +84,12 @@ def test_a_sections_ticket_is_announced_when_it_opens_and_again_each_time_it_reo
         store.record([mail("[FIRING:1] HighCPU", at(5))])
         assert run(store, cfg, at(6)) == "Alerts: 1 opened (HighCPU)"
         assert run(store, cfg, at(7)) is None
+
+
+def test_a_reopening_since_since_is_announced_though_older_than_the_window(tmp_path):
+    # Friday night's reopening, first read on Monday: since reaches back past the 2-day window.
+    cfg = make_config(ALERT_RULE, base=CONFIG.replace("[digest]\n", "[digest]\nstale_days = 1\nwindow_days = 2\n"))
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([mail("[FIRING:1] HighCPU", at(1)), mail("[RESOLVED] HighCPU", at(2)),
+                      mail("[FIRING:1] HighCPU", at(3, 23)), mail("[FIRING:1] HighCPU", at(5, 12))])
+        assert run(store, cfg, at(6, 9), since=at(3, 0)) == "Alerts: 1 opened (HighCPU)"

@@ -117,8 +117,9 @@ class Digest:
     # (store.Snooze.holds), each with it; oldest first.
     snoozed: list[tuple[Ticket, Snooze]]
     # By Ticket.key, when each ticket went from a closed state to an open
-    # one by a mail within its category's window_days of `now`, oldest
-    # first; a ticket that did not has no entry.
+    # one by a mail at or after `since` or within its category's
+    # window_days of `now`, oldest first; a ticket that did not has no
+    # entry. reopened_text counts only those within window_days.
     reopenings: dict[str, list[datetime]]
     # (account, folder, the threads of its unmatched mail sent at or after
     # `since`, as threads() orders them), for every `mail` folder in config
@@ -197,7 +198,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         closed=closed,
         hidden=len(unclosed) - len(in_window),
         snoozed=snoozed,
-        reopenings=_reopenings(tickets, store.state_history(), s, now),
+        reopenings=_reopenings(tickets, store.state_history(), s, since, now),
         mail=[(a, f, [x for x in mail_threads if (x.latest.account, x.latest.folder) == (a, f)])
               for a, f in cfg.mailboxes()],
         tags=current_tags(store, mail_threads),
@@ -213,8 +214,10 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
 
 
 def reopened_text(x: Ticket, d: Digest) -> str | None:
-    """How often `x` reopened (Digest.reopenings), as "reopened 2×"; None if it did not."""
-    n = len(d.reopenings.get(x.key, ()))
+    """How often `x` reopened within its category's window_days (Digest.reopenings), as "reopened 2×"; None if
+    it did not."""
+    cut = d.now - timedelta(days=d.settings.window_days.of(x.category))
+    n = sum(at >= cut for at in d.reopenings.get(x.key, ()))
     return f"reopened {n}×" if n else None
 
 
@@ -233,11 +236,11 @@ def opening_key(x: Ticket, d: Digest) -> str | None:
 
 
 def _reopenings(tickets: list[Ticket], history: dict[str, list[tuple[str, datetime]]], s: DigestSettings,
-                now: datetime) -> dict[str, list[datetime]]:
+                since: datetime, now: datetime) -> dict[str, list[datetime]]:
     # Closed is decided here, from the config, not when mail is stored (ARCHITECTURE.md, "Decisions at read time").
     out = {}
     for t in tickets:
-        cut = now - timedelta(days=s.window_days.of(t.category))
+        cut = min(since, now - timedelta(days=s.window_days.of(t.category)))
         states = history.get(t.key, [])
         times = [at for (before, _), (after, at) in pairwise(states)
                  if at >= cut and s.is_closed(before) and not s.is_closed(after)]

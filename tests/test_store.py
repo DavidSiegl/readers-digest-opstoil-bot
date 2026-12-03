@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, timedelta
 
 import pytest
-from conftest import ALERT_RULE, CONFIG, at, mail, make_config
+from conftest import ALERT_REMINDER_RULE, ALERT_RULE, CONFIG, at, mail, make_config
 
 from readers_digest.digest import collect, format_digest
 from readers_digest.store import SCHEMA_VERSION, Cursor, Snooze, Source, Store, Tag, Ticket
@@ -141,12 +141,13 @@ def test_changed_rules_rematch_stored_mail(tmp_path, cfg):
         assert s.tickets() == []
 
 
-def test_a_ticket_has_the_section_of_the_rule_that_read_its_newest_mail(tmp_path):
-    db, cfg = tmp_path / "state.db", make_config(ALERT_RULE)
+def test_a_ticket_has_the_section_of_its_newest_mail_whose_rule_names_one(tmp_path):
+    db, cfg = tmp_path / "state.db", make_config(ALERT_RULE + ALERT_REMINDER_RULE)
     with Store(db, cfg.rules) as s:
-        s.record([mail("[FIRING:1] HighCPU", at(1)), mail("[OPS-1] disk is now Open", at(1))])
+        s.record([mail("[FIRING:1] HighCPU", at(1)), mail("Still firing: HighCPU", at(2)),
+                  mail("[OPS-1] disk is now Open", at(1))])
         assert {t.id: t.section for t in s.tickets()} == {"HighCPU": "Alerts", "OPS-1": None}
-    unsectioned = make_config(ALERT_RULE.replace('section = "Alerts"\n', ""))
+    unsectioned = make_config(ALERT_RULE.replace('section = "Alerts"\n', "") + ALERT_REMINDER_RULE)
     with Store(db, unsectioned.rules) as s:
         assert {t.id: t.section for t in s.tickets()} == {"HighCPU": None, "OPS-1": None}
 
@@ -200,7 +201,6 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
         assert [tuple(r) for r in s.con.execute("SELECT role, head FROM message")] == [("mail", None)]
 
 
-# The message columns each schema version added, newest first.
 # The columns each schema version added, as (table, column), newest first.
 ADDED_COLUMNS = {10: (("message", "section"), ("ticket", "section")), 6: (("message", "gone"),),
                  5: (("message", "answered"), ("message", "flagged")),

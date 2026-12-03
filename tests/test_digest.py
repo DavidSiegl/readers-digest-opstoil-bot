@@ -322,6 +322,21 @@ def test_a_sections_tickets_are_listed_only_under_it_open_then_closed_since(tmp_
     assert text.split("## Probes (0)")[1].split("##")[0].strip() == "None."
 
 
+def test_a_sections_ticket_leaves_changed_shows_its_reopenings_and_is_snoozed_or_hidden_as_any(tmp_path):
+    # Two rules naming one section make one; a changed, reopened ticket stays in it.
+    cfg = make_config(ALERT_RULE + ALERT_RULE.replace('"alert"', '"probe"').replace("FIRING|RESOLVED", "UP|DOWN"))
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([mail("[FIRING:1] HighCPU", at(1)), mail("[RESOLVED] HighCPU", at(3)),
+                      mail("[FIRING:1] HighCPU", at(4)), mail("[DOWN] Probe", at(5)),
+                      mail("[FIRING:1] Noisy", at(5)), mail("[FIRING:1] Quiet", at(1, month=10))])
+        store.snooze(next(t for t in store.tickets() if t.id == "Noisy"), None)
+        d = collect(store, cfg, at(2), at(6))
+    assert [(s.title, ids(s.open)) for s in d.sections] == [("Alerts", ["HighCPU", "Probe"])]
+    assert d.changed == [] and d.new == []
+    assert [t.id for t, _ in d.snoozed] == ["Noisy"] and d.hidden == 1
+    assert "- HighCPU · (no title) · OPS · open 5d · reopened 1×" in format_digest(d, UTC)
+
+
 def test_a_snoozed_ticket_leaves_every_list_until_its_date_or_a_change_of_state(store, cfg):
     store.record([mail("[OPS-1] old is now Open", at(1)), mail("[OPS-2] new is now Open", at(3)),
                   mail("[OPS-3] changed is now Open", at(1)), mail("[OPS-3] changed is now Waiting", at(3))])

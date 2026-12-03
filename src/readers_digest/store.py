@@ -139,7 +139,8 @@ CREATE TABLE IF NOT EXISTS teams_message (
 );
 
 -- What the notifier has announced, so each thing is announced once: a
--- Ticket.key, or a source's failure key for its current outage (notify.decide).
+-- Ticket.key, a reopening's key (digest.opening_key), or a source's failure
+-- key for its current outage (notify.decide).
 CREATE TABLE IF NOT EXISTS announced (
     key TEXT PRIMARY KEY,
     at  TEXT NOT NULL
@@ -188,11 +189,11 @@ CREATE TABLE IF NOT EXISTS meta (
 # PRAGMA user_version of a db this code made. Every change to SCHEMA needs
 # this raised, an added table or index too: an open that finds this version
 # and unchanged rules runs none of SCHEMA. A change to a table that exists
-# also needs a step in _upgrade that takes an older db's rows there; an added
-# one needs none, since _upgrade runs SCHEMA on any older db. A change to how
-# _fold reads mail needs it raised too, since an upgrade refolds every ticket:
-# version 8 has a state spelled in another case keep its state_at. Version 9
-# adds the snooze table.
+# also needs a step in Store._add_columns that takes an older db's rows there;
+# an added one needs none, since _upgrade runs SCHEMA on any older db. A change
+# to how _fold reads mail needs it raised too, since an upgrade refolds every
+# ticket: version 8 has a state spelled in another case keep its state_at.
+# Version 9 adds the snooze table, 10 the section of message and ticket.
 SCHEMA_VERSION = 10
 
 
@@ -264,8 +265,8 @@ class Ticket:
     last_seen: datetime
     # Reminders since it entered its state, or since it was first seen if it has none.
     reminders: int
-    # The digest section it is listed in (rules.Rule.section), as the rule that read its newest mail names it;
-    # None for Open.
+    # The digest section it is listed in (rules.Rule.section), as the rule of its newest mail that names one
+    # gives it; None for Open.
     section: str | None = None
 
     @property
@@ -809,10 +810,10 @@ class Store:
         A ticket with no mail since then goes whole, with all its mail, so
         that a refold never sees half a history. Other mail goes by its own
         Date:, and so do Teams messages, except unread ones; a tag goes with
-        what it tags. An announcement goes when its ticket does or when it
-        is older than `before`, and a snooze when its ticket goes or has
-        gone (a rule change can fold its mail under another key), or its
-        until is before `before`. Cursors stay, so pruned mail is not read again.
+        what it tags. An announcement goes when it is older than `before`,
+        or with its ticket when it is a Ticket.key; a snooze when its ticket
+        goes or has gone (a rule change can fold its mail under another
+        key), or its until is before `before`. Cursors stay, so pruned mail is not read again.
         """
         cut = _utc(before)
         self.con.execute("BEGIN IMMEDIATE")
@@ -902,18 +903,20 @@ def _refold(con: sqlite3.Connection, keys: set[tuple[str, str]]) -> None:
 def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
     """A ticket's row from its messages, oldest first.
 
-    The latest mail that names a title, category or state wins for each,
-    so a mail read late changes nothing if a newer one says otherwise.
-    state_at is when the ticket entered its state: a state spelled only in
-    another case is the same one, as the digest groups them, and changes
-    the spelling alone. url and section are the newest mail's, as its rule
-    gives them.
+    The latest mail that names a title, category, state or section wins
+    for each, so a mail read late changes nothing if a newer one says
+    otherwise, and a reminder from a rule naming no section leaves the
+    ticket in its section. state_at is when the ticket entered its state:
+    a state spelled only in another case is the same one, as the digest
+    groups them, and changes the spelling alone. url is the newest mail's,
+    as its rule gives it.
     """
-    title = category = state = state_at = None
+    title = category = state = state_at = section = None
     reminders = 0
     for r in history:
         title = r["title"] or title
         category = r["category"] or category
+        section = r["section"] or section
         if r["kind"] == Kind.REMINDER.value:
             reminders += 1
         elif r["state"] is not None and (state is None or r["state"].casefold() != state.casefold()):
@@ -922,7 +925,7 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
             state = r["state"]
     first, last = history[0], history[-1]
     return (tid, last["url"], title, category, state, state_at, first["sent_at"], last["sent_at"], reminders,
-            last["section"])
+            section)
 
 
 def _mail(r: sqlite3.Row) -> Mail:

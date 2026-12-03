@@ -78,8 +78,8 @@ def test_masks_are_the_built_in_kinds_named_in_their_own_order_then_the_patterns
     assert r.masks[2][1].search("ACME-42")
 
 
-def test_a_rule_may_name_a_section():
-    rules = make_config(ALERT_RULE).rules.rules
+def test_a_rule_may_name_a_section_spaces_around_it_ignored():
+    rules = make_config(ALERT_RULE.replace('"Alerts"', '" Alerts "')).rules.rules
     assert [(r.name, r.section) for r in rules] == [("reminder", None), ("update", None), ("alert", "Alerts")]
 
 
