@@ -10,7 +10,7 @@ in one group, its fixed words as the prefix.
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from itertools import pairwise
+from itertools import groupby, pairwise
 
 from readers_digest.digest import clean
 from readers_digest.rules import address
@@ -52,6 +52,20 @@ def group(mails: Iterable[Mail]) -> list[Group]:
         ranked = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         out += [Group(sender, p, tuple(ss)) for p, ss in ranked]
     return out
+
+
+def format_groups(groups: list[Group], examples: int) -> str:
+    """`groups`, in group()'s order, as plain-text lines: per sender its mail count, then per group its size,
+    prefix and its first `examples` subjects. Ends in a newline unless `groups` is empty."""
+    lines = []
+    for sender, it in groupby(groups, key=lambda g: g.sender):
+        of_sender = list(it)
+        n = sum(len(g.subjects) for g in of_sender)
+        lines.append(f"{sender or '(no sender)'}: {n} mail{'s' if n != 1 else ''}")
+        for g in of_sender:
+            lines.append(f"  {len(g.subjects)}  {g.prefix or '(no subject)'}")
+            lines += [f"       {s or '(no subject)'}" for s in g.subjects[:examples]]
+    return "".join(line + "\n" for line in lines)
 
 
 def _prefixes(subjects: list[str]) -> list[str]:

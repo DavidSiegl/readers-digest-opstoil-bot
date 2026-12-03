@@ -9,7 +9,6 @@ import importlib.util
 import os
 import sys
 from collections.abc import Callable
-from itertools import groupby
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -260,17 +259,10 @@ def unparsed(store: Store, days: int | None) -> int:
     """Print the unparsed mail of tickets folders as unparsed.group groups it, of the last `days` days or all."""
     since = None if days is None else _now() - timedelta(days=days)
     groups = unparsed_.group(store.unparsed_mail(since))
-    if not groups:
+    if groups:
+        print(unparsed_.format_groups(groups, UNPARSED_EXAMPLES), end="")
+    else:
         print("no unparsed mail" + ("" if days is None else f" in the last {days} day{'s' if days != 1 else ''}"))
-        return EXIT_OK
-    for sender, it in groupby(groups, key=lambda g: g.sender):
-        of_sender = list(it)
-        n = sum(len(g.subjects) for g in of_sender)
-        print(f"{sender or '(no sender)'}: {n} mail{'s' if n != 1 else ''}")
-        for g in of_sender:
-            print(f"  {len(g.subjects)}  {g.prefix or '(no subject)'}")
-            for s in g.subjects[:UNPARSED_EXAMPLES]:
-                print(f"       {s or '(no subject)'}")
     return EXIT_OK
 
 
