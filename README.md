@@ -178,7 +178,9 @@ have to write yourself:
 - **Subject rules.** One `[[rule]]` per kind of notification subject: a
   regular expression with named groups for the ticket's id and, where the
   subject has them, its title, state and category, plus an optional URL
-  template for a link. The first rule that matches wins. Try one on a real
+  template for a link that can use any of the groups. A `tracker` names
+  the ticket system, so request 12 of a helpdesk and issue 12 on GitHub
+  stay two tickets. The first rule that matches wins. Try one on a real
   subject before you sync:
 
   ```sh

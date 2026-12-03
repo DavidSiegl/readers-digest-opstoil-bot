@@ -30,7 +30,19 @@ def test_fold_takes_the_latest_values_whatever_order_mail_arrives_in(store):
     [t] = store.tickets()
     assert (t.id, t.title, t.category, t.state) == ("OPS-1", "Disk still full", "OPS", "In Progress")
     assert (t.state_at, t.first_seen, t.last_seen, t.reminders) == (at(3), at(1), at(5), 1)
-    assert t.rule == "update"
+    assert (t.tracker, t.url) == ("ops", "https://tracker.example.com/OPS-1")
+
+
+def test_two_trackers_reading_the_same_id_give_two_tickets(tmp_path):
+    rules = make_config(
+        "[[rule]]\nname = \"desk\"\nsubject = '^Request #(?P<ticket>\\d+)$'\n"
+        "[[rule]]\nname = \"gh\"\n"
+        "subject = '^\\[(?P<owner>[\\w-]+)/(?P<repo>[\\w-]+)\\] .* \\(Issue #(?P<ticket>\\d+)\\)$'\n"
+        "url = \"https://github.com/{owner}/{repo}/issues/{ticket}\"\n").rules
+    with Store(tmp_path / "state.db", rules) as s:
+        s.record([mail("Request #12", at(1)), mail("[acme/web] Broken (Issue #12)", at(2))])
+        assert {(t.tracker, t.id, t.url) for t in s.tickets()} == {
+            ("desk", "12", None), ("gh", "12", "https://github.com/acme/web/issues/12")}
 
 
 def test_a_repeated_state_keeps_when_it_was_entered(store):
@@ -57,6 +69,39 @@ def test_changed_rules_rematch_stored_mail(tmp_path, cfg):
         assert [(t.id, t.title) for t in s.tickets()] == [("INC-9", "printer on fire")]
     with Store(db, cfg.rules) as s:
         assert s.tickets() == []
+
+
+# The tables of a version 1 db that version 2 changed, as version 1 made them.
+SCHEMA_1 = """
+CREATE TABLE message (message_id TEXT PRIMARY KEY, account TEXT NOT NULL, folder TEXT NOT NULL, role TEXT NOT NULL,
+    sent_at TEXT NOT NULL, sender TEXT NOT NULL, subject TEXT NOT NULL, body_text TEXT, body_note TEXT,
+    kind TEXT NOT NULL, ticket_id TEXT, title TEXT, state TEXT, category TEXT, rule TEXT);
+CREATE INDEX message_ticket ON message (ticket_id);
+CREATE TABLE ticket (id TEXT PRIMARY KEY, rule TEXT NOT NULL, title TEXT, category TEXT, state TEXT, state_at TEXT,
+    first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, reminders INTEGER NOT NULL);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO message VALUES ('<1@x>', 'work', 'Tickets', 'tickets', '2026-03-01T09:00:00.000000+00:00', 'bot@x',
+    '[OPS-1] Disk full is now Open', NULL, NULL, 'update', 'OPS-1', 'Disk full', 'Open', 'OPS', 'update');
+INSERT INTO ticket VALUES ('OPS-1', 'update', 'Disk full', 'OPS', 'Open', '2026-03-01T09:00:00.000000+00:00',
+    '2026-03-01T09:00:00.000000+00:00', '2026-03-01T09:00:00.000000+00:00', 0);
+PRAGMA user_version = 1;
+"""
+
+
+def test_a_version_1_db_is_refolded_by_tracker_once(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    con = sqlite3.connect(db)
+    con.executescript(SCHEMA_1)
+    # Matched with these very rules: only the schema upgrade can make it refold.
+    con.execute("INSERT INTO meta VALUES ('rules', ?)", (cfg.rules.fingerprint,))
+    con.commit()
+    con.close()
+    with Store(db, cfg.rules) as s:
+        [t] = s.tickets()
+        assert (t.tracker, t.id, t.state, t.url) == ("ops", "OPS-1", "Open", "https://tracker.example.com/OPS-1")
+        s.record([mail("[OPS-1] Disk full is now Closed", at(2))])
+    with Store(db, cfg.rules) as s:
+        assert [(t.id, t.state) for t in s.tickets()] == [("OPS-1", "Closed")]
 
 
 def test_db_is_owner_only_and_refuses_a_newer_schema(tmp_path, cfg):
@@ -116,13 +161,14 @@ def test_prune_removes_quiet_tickets_whole_and_their_tags(store):
     store.record([mail("[OPS-1] old", at(1)), mail("[OPS-1] old again", at(2)), mail("[OPS-2] busy", at(1)),
                   mail("[OPS-2] busy", at(20)), mail("Hi", at(1), "<hi@x>", folder="INBOX")])
     store.record_tags([Tag("<hi@x>", "me", "fyi", "s", None)], at(2))
-    store.mark_announced(["OPS-1", "OPS-2"], at(2))
+    keys = [t.key for t in store.tickets()]
+    store.mark_announced(keys, at(2))
     assert store.prune(at(10), dry_run=True) == (1, 3)
     assert len(store.tickets()) == 2
     assert store.prune(at(10)) == (1, 3)
     assert [t.id for t in store.tickets()] == ["OPS-2"]
     assert store.tags() == {}
-    assert store.announced(["OPS-1", "OPS-2"]) == {}
+    assert store.announced(keys) == {}
 
 
 def test_tags_and_announcements_round_trip(store):

@@ -56,12 +56,6 @@ Features a fuller version could have; none is started.
   that can also match named headers and the head of the body, with that
   text kept for re-matching (`retention_days` would otherwise stop a rule
   change from re-reading the past).
-- **Ticket ids from different trackers collide.** `ticket.id` is the
-  bare id a rule read, so helpdesk request 12 and GitHub issue 12 fold
-  into one ticket, as do issue 12 of two repos. Only a tracker that
-  numbers tickets across the whole system is safe. Closed by keying a
-  ticket by the tracker it is in plus its id, and letting `url` use every
-  named group (a GitHub link needs the repo as well as the number).
 - **Focus means category.** `[digest] focus` filters on the queue or
   group, which says who has to act only in trackers that route tickets
   to queues. In Jira or GitHub the
