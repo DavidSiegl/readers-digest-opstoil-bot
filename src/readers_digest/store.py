@@ -18,7 +18,7 @@ misread, with nothing to remember to run.
 
 import os
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -140,10 +140,11 @@ CREATE TABLE IF NOT EXISTS announced (
     at  TEXT NOT NULL
 );
 
--- What review's model made of a mail or a Teams conversation (review.py), by
--- the entry's key: a mail's Message-ID, or teams.chat.review_key. An entry with
--- a tag has been reviewed and is not sent again. draft is a reply for the
--- reader to edit, or NULL.
+-- What review's model made of a mail thread or a Teams conversation
+-- (review.py), by the entry's key: digest.Thread.key, or
+-- teams.chat.review_key. A Teams entry with a tag has been reviewed and is not
+-- sent again; a mail thread, as long as reviewed_mail names its key for each of
+-- its mails. draft is a reply for the reader to edit, or NULL.
 CREATE TABLE IF NOT EXISTS tag (
     key        TEXT PRIMARY KEY,
     act        TEXT NOT NULL,
@@ -151,6 +152,13 @@ CREATE TABLE IF NOT EXISTS tag (
     summary    TEXT NOT NULL,
     draft      TEXT,
     at         TEXT NOT NULL
+);
+
+-- For each mail a review read, the key of the tag (tag.key, a mail thread's)
+-- made from it last. A mail without a row has not been reviewed.
+CREATE TABLE IF NOT EXISTS reviewed_mail (
+    message_id TEXT PRIMARY KEY,
+    key        TEXT NOT NULL
 );
 
 -- Settings of the db itself; key 'rules' holds Rules.fingerprint of the rules
@@ -166,7 +174,7 @@ CREATE TABLE IF NOT EXISTS meta (
 # and unchanged rules runs none of SCHEMA. A change to a table that exists
 # also needs a step in _upgrade that takes an older db's rows there; an added
 # one needs none, since _upgrade runs SCHEMA on any older db.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 @dataclass(frozen=True)
@@ -249,7 +257,7 @@ class Ticket:
 class Tag:
     """What review's model made of one mail or Teams conversation."""
 
-    # The entry's key: a mail's Message-ID, or teams.chat.review_key.
+    # The entry's key: digest.Thread.key, or teams.chat.review_key.
     key: str
     # Who has to do something: review.ACTS.
     act: str
@@ -394,6 +402,11 @@ class Store:
                 self.con.execute("ALTER TABLE message ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")
             for statement in _statements(SCHEMA):
                 self.con.execute(statement)
+            if version in (1, 2, 3, 4, 5, 6):
+                # Version 7 tags a mail thread, not a mail: a single mail's
+                # tag goes, and its thread is reviewed again. After SCHEMA,
+                # which makes the tag table of a db older than it.
+                self.con.execute("DELETE FROM tag WHERE key NOT LIKE 'teams:%'")
             self.con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             stored = self.con.execute("SELECT value FROM meta WHERE key = 'rules'").fetchone()
             if version < SCHEMA_VERSION or stored is None or stored[0] != self.rules.fingerprint:
@@ -676,13 +689,24 @@ class Store:
         return {r["key"]: Tag(r["key"], r["act"], r["kind"], r["summary"], r["draft"])
                 for r in self.con.execute("SELECT * FROM tag")}
 
-    def record_tags(self, tags: Iterable[Tag], at: datetime) -> None:
-        """Store `tags`, replacing any earlier tag of the same entry."""
+    def record_tags(self, tags: Iterable[Tag], at: datetime,
+                    made_from: Mapping[str, Iterable[str]] | None = None) -> None:
+        """Store `tags`, replacing any earlier tag of the same entry, atomically.
+
+        `made_from` maps the key of a mail thread's tag to the Message-IDs of
+        the mail its entry held; reviewed_mail then gives that key for each.
+        """
         with self._transaction():
             self.con.executemany(
                 "INSERT OR REPLACE INTO tag (key, act, kind, summary, draft, at) VALUES (?, ?, ?, ?, ?, ?)",
                 [(t.key, t.act, t.kind, t.summary, t.draft, _utc(at)) for t in tags],
             )
+            self.con.executemany("INSERT OR REPLACE INTO reviewed_mail (message_id, key) VALUES (?, ?)",
+                                 [(mid, key) for key, mids in (made_from or {}).items() for mid in mids])
+
+    def reviewed_mail(self) -> dict[str, str]:
+        """For each mail a review read, by Message-ID, the key of the tag made from it last (record_tags)."""
+        return dict(self.con.execute("SELECT message_id, key FROM reviewed_mail").fetchall())
 
     def prune(self, before: datetime, dry_run: bool = False) -> Pruned:
         """Delete what has been quiet since before `before`; with dry_run, only count it.
@@ -705,7 +729,8 @@ class Store:
             tickets = self.con.execute("DELETE FROM ticket WHERE last_seen < ?", (cut,)).rowcount
             messages += self.con.execute(f"DELETE FROM teams_message WHERE sent_at < ? AND NOT {_STILL_UNREAD}",
                                          (cut,)).rowcount
-            self.con.execute(f"DELETE FROM tag WHERE key NOT IN (SELECT message_id FROM message)"
+            self.con.execute("DELETE FROM reviewed_mail WHERE message_id NOT IN (SELECT message_id FROM message)")
+            self.con.execute(f"DELETE FROM tag WHERE key NOT IN (SELECT key FROM reviewed_mail)"
                              f" AND key NOT IN ({_REVIEW_KEYS})")
         except BaseException:
             self.con.execute("ROLLBACK")
