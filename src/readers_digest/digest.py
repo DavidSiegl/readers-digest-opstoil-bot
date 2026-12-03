@@ -37,8 +37,8 @@ class Thread:
 
     @property
     def key(self) -> str:
-        """The review's key for the thread: its latest mail's Message-ID, so a new mail makes a new one."""
-        return self.latest.message_id
+        """Names the thread, whatever mail it gains: the key of its review tag, and of its row in the window."""
+        return f"mail:{self.latest.account}:{self.latest.folder}:{self.latest.thread_id}"
 
     @property
     def subject(self) -> str:
@@ -68,6 +68,19 @@ def threads(mails: Iterable[Mail]) -> list[Thread]:
     return sorted(out, key=lambda x: (x.latest.sent_at, x.key), reverse=True)
 
 
+def current_tags(store: Store, mail_threads: Iterable[Thread]) -> dict[str, Tag]:
+    """The store's tags, by key, less those of `mail_threads` holding mail their tag was not made from.
+
+    A mail thread's tag stands only while every mail of the thread was read
+    by the review that made it (Store.reviewed_mail): a mail that arrived
+    since, whatever its Date:, or one moved in from another folder, has the
+    thread reviewed again, and it shows as not reviewed until then.
+    """
+    reviewed = store.reviewed_mail()
+    stale = {x.key for x in mail_threads if any(reviewed.get(m.message_id) != x.key for m in x.mails)}
+    return {k: t for k, t in store.tags().items() if k not in stale}
+
+
 @dataclass(frozen=True)
 class Digest:
     """What the digest shows; format_digest renders it, and the window shows the same."""
@@ -95,7 +108,8 @@ class Digest:
     # `since`, as threads() orders them), for every `mail` folder in config
     # order, empty ones included.
     mail: list[tuple[str, str, list[Thread]]]
-    # The review's tag of each reviewed mail thread (by Thread.key) and
+    # The review's tag of each reviewed mail thread (by Thread.key; see
+    # current_tags for when a new mail takes it away) and
     # Teams conversation (by teams.chat.review_key).
     tags: dict[str, Tag]
     mail_runs: LastRuns
@@ -126,7 +140,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
     stale_before = now - timedelta(days=s.stale_days)
     closed = sorted((t for t in tickets if s.is_closed(t.state) and closed_at(t) >= since),
                     key=lambda t: (closed_at(t), t.id, t.tracker))
-    mail = threads(store.mail(since))
+    mail_threads = threads(store.mail(since))
     convs, msgs = store.teams() if cfg.teams.enabled else ([], [])
     by_conv: dict[str, list[Message]] = {}
     for m in msgs:
@@ -143,8 +157,9 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         stale=sorted((t for t in open_ if t.last_seen <= stale_before), key=lambda t: (t.last_seen, t.id, t.tracker)),
         closed=closed,
         hidden=len(all_open) - len(open_),
-        mail=[(a, f, [x for x in mail if (x.latest.account, x.latest.folder) == (a, f)]) for a, f in cfg.mailboxes()],
-        tags=store.tags(),
+        mail=[(a, f, [x for x in mail_threads if (x.latest.account, x.latest.folder) == (a, f)])
+              for a, f in cfg.mailboxes()],
+        tags=current_tags(store, mail_threads),
         mail_runs=store.last_runs(Source.MAIL),
         teams_enabled=cfg.teams.enabled,
         teams_runs=store.last_runs(Source.TEAMS),
@@ -298,8 +313,9 @@ def _short_line(x: Ticket, d: Digest) -> str:
 
 
 def _mail_line(x: Thread, d: Digest, t: Callable[[datetime], str]) -> str:
-    tag, m = d.tags.get(x.key), x.latest
-    line = f"- {t(m.sent_at)} · {_tag_text(tag)}{md(sender_name(m.sender))} · {md(x.subject) or '(no subject)'}"
+    tag, latest = d.tags.get(x.key), x.latest
+    line = (f"- {t(latest.sent_at)} · {_tag_text(tag)}{md(sender_name(latest.sender))}"
+            f" · {md(x.subject) or '(no subject)'}")
     if len(x.mails) > 1:
         line += f" · {len(x.mails)} mails"
     return line + (f"\n  - {md(tag.summary)}" if tag and tag.summary else "")

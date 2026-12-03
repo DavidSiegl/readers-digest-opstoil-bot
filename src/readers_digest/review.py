@@ -23,7 +23,7 @@ from datetime import datetime, tzinfo
 
 from readers_digest import failure_line
 from readers_digest.config import Config, ReviewSettings
-from readers_digest.digest import Thread, clean, md, sender_name, threads
+from readers_digest.digest import Thread, clean, current_tags, md, sender_name, threads
 from readers_digest.mask import Masker
 from readers_digest.store import Mail, Source, Store, Tag
 from readers_digest.teams.chat import Conversation, Message, display_title, review_key, to_me, unread
@@ -58,6 +58,9 @@ class Entry:
     label: str
     # What the model reads.
     text: str
+    # A mail thread's: the Message-ID of each of its mails, those left out
+    # of `text` for length too. Empty for a Teams chat.
+    message_ids: tuple[str, ...] = ()
 
 
 def collect(store: Store, cfg: Config, since: datetime) -> list[Entry]:
@@ -67,8 +70,9 @@ def collect(store: Store, cfg: Config, since: datetime) -> list[Entry]:
     are entries only once Teams has been read; Teams' own read marker
     decides which, not `since`.
     """
-    tags = store.tags()
-    out = [_mail_entry(x, f"m{n}") for n, x in enumerate(reversed(threads(store.mail(since))), 1)]
+    mail_threads = threads(store.mail(since))
+    tags = current_tags(store, mail_threads)
+    out = [_mail_entry(x, f"m{n}") for n, x in enumerate(reversed(mail_threads), 1)]
     if cfg.teams.enabled and store.last_runs(Source.TEAMS).last_ok_at:
         out += _teams_entries(store, cfg.review.reader)
     return [e for e in out if e.key not in tags]
@@ -78,23 +82,27 @@ def _mail_entry(x: Thread, id_: str) -> Entry:
     """Thread `x` as the entry `id_`: its mails oldest first, the earliest left out where they pass ITEM_CHARS."""
     n = len(x.mails)
     blocks = [_mail_block(m) for m in x.mails]
-    kept = 1
-    while kept < n and sum(map(len, blocks[-kept - 1:])) <= ITEM_CHARS:
-        kept += 1
     head = f"Mail in {x.latest.account}/{x.latest.folder}" + (f", a thread of {n} mails, oldest first" if n > 1 else "")
-    if kept < n:
-        head += f"\n[{n - kept} earlier mails left out]"
+
+    def text(kept: int) -> str:
+        left_out = n - kept
+        note = f"\n[{left_out} earlier mail{'s' if left_out > 1 else ''} left out]" if left_out else ""
+        return "\n\n".join([head + note, *blocks[-kept:]])
+
+    kept = 1
+    while kept < n and len(text(kept + 1)) <= ITEM_CHARS:
+        kept += 1
     label = f"mail from {sender_name(x.latest.sender)}: {clean(x.subject)}" + (f" ({n} mails)" if n > 1 else "")
-    return Entry(x.key, id_, label, "\n\n".join([head, *blocks[-kept:]]))
+    return Entry(x.key, id_, label, text(kept), tuple(m.message_id for m in x.mails))
 
 
 def _mail_block(m: Mail) -> str:
     # Every line of the body starts with "| ", so that no mail's text can
     # pass for the headers of the next mail of its thread.
     body = m.body_text if m.body_text is not None else f"(text not kept: {m.body_note})"
-    if len(body) > ITEM_CHARS:
-        body = body[:ITEM_CHARS] + "\n[cut]"
     quoted = "\n".join(f"| {line}".rstrip() for line in body.splitlines())
+    if len(quoted) > ITEM_CHARS:
+        quoted = quoted[:ITEM_CHARS] + "\n[cut]"
     return (f"From: {clean(m.sender)}\nSubject: {clean(m.subject)}\nSent: {m.sent_at.isoformat(timespec='minutes')}"
             f"\n\n{quoted}")
 
@@ -255,10 +263,11 @@ def review(store: Store, cfg: Config, since: datetime, now: datetime, tz: tzinfo
     """Review every entry collect() finds and store their tags: (review.md's text, the error that stopped it).
 
     The entries go to the model in batches, and each batch's tags are
-    stored as soon as it is answered, so collect() never offers those
-    entries again. A ReviewError stops the run and is returned, not
-    raised; the text then holds the batches answered before it and says
-    the rest wait for the next review. The text is None when no entry was
+    stored as soon as it is answered, with the mail each was made from, so
+    collect() offers those entries again only once their thread holds
+    other mail (digest.current_tags). A ReviewError stops the run and is
+    returned, not raised; the text then holds the batches answered before
+    it and says the rest wait for the next review. The text is None when no entry was
     answered, or there was none.
     """
     entries = collect(store, cfg, since)
@@ -270,7 +279,7 @@ def review(store: Store, cfg: Config, since: datetime, now: datetime, tz: tzinfo
         except ReviewError as e:
             err = e
             break
-        store.record_tags(got, now)
+        store.record_tags(got, now, {e.key: e.message_ids for e in batch if e.message_ids})
         tags += got
     return (render(entries, tags, since, now, tz, err) if tags else None), err
 

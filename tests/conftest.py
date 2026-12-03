@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 import pytest
 
 from readers_digest import config
-from readers_digest.store import Mail, Store
+from readers_digest.digest import threads
+from readers_digest.store import Mail, Store, Tag
 
 CONFIG = r'''
 [[account]]
@@ -69,6 +70,20 @@ def thread(n: int, first: int = 1, root: str = "<t0@x>", subject: str = "Plan") 
         out.append(replace(mail(f"Re: {subject}", at(first + k), f"<t{k}@x>", folder="INBOX",
                                 sender="bob@example.com", body=f"reply {k}"), in_reply_to=root, references=(root,)))
     return out
+
+
+def mail_key(root: str, folder: str = "INBOX") -> str:
+    """The Thread.key of the thread in `folder` that starts with the mail `root`."""
+    return f"mail:work:{folder}:{root}"
+
+
+def tag_thread(store: Store, mails: list[Mail], act: str, kind: str, summary: str = "",
+               draft: str | None = None) -> str:
+    """Store a tag for the one thread `mails` make, as a review that read them all would; its key."""
+    [x] = threads(mails)
+    store.record_tags([Tag(x.key, act, kind, summary, draft)], x.latest.sent_at,
+                      {x.key: [m.message_id for m in x.mails]})
+    return x.key
 
 
 @pytest.fixture

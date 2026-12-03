@@ -254,7 +254,8 @@ whose latest mail you have answered there is no longer listed as for you,
 and one with a mail you flagged is, whatever its tag; the window marks
 both. A folder's mail of one thread is one entry everywhere: its latest
 mail, its subject and how many mails it holds; the model reads them all,
-and reads the thread again once a new mail arrives in it. Each sync
+and reads the thread again once a mail arrives in it or is moved into its
+folder, which shows it as not reviewed until then. Each sync
 reads the flags of the mail since the previous working day again, without its text, and mail
 you have deleted in another client since then, or moved to a folder that
 is not a `mail` folder, is no longer listed; moved back, it is again. Entries

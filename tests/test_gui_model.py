@@ -4,11 +4,12 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from conftest import mail_key, tag_thread
 
 from readers_digest.config import parse
 from readers_digest.digest import collect
 from readers_digest.gui import model
-from readers_digest.store import Mail, Source, Store, Tag
+from readers_digest.store import Mail, Source, Store
 from readers_digest.teams.chat import Conversation, Message
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
@@ -66,39 +67,38 @@ def test_tickets_page_groups_new_state_and_closed_with_links(store):
 
 
 def test_mail_page_splits_by_tag_and_folds_noise(store):
-    store.record([
-        _mail("<a@x>", "Please review", NOW - timedelta(hours=3), "INBOX", "can you look?"),
-        _mail("<b@x>", "Newsletter", NOW - timedelta(hours=2), "INBOX", "news"),
-        _mail("<c@x>", "Unreviewed", NOW - timedelta(hours=1), "INBOX", "hm"),
-    ])
-    store.record_tags([Tag("<a@x>", "me", "request", "Sam wants a review", "Hi Sam, …"),
-                       Tag("<b@x>", "nobody", "noise", "", None)], NOW)
+    asked = _mail("<a@x>", "Please review", NOW - timedelta(hours=3), "INBOX", "can you look?")
+    news = _mail("<b@x>", "Newsletter", NOW - timedelta(hours=2), "INBOX", "news")
+    store.record([asked, news, _mail("<c@x>", "Unreviewed", NOW - timedelta(hours=1), "INBOX", "hm")])
+    tag_thread(store, [asked], "me", "request", "Sam wants a review", "Hi Sam, …")
+    tag_thread(store, [news], "nobody", "noise")
     v = _view(store)
     p = _page(v, "mail")
     by_title = {g.title: g for g in p.groups}
     mine = by_title["work/INBOX · for you"].rows
-    assert [r.key for r in mine] == ["<a@x>"] and mine[0].warn and mine[0].draft == "Hi Sam, …"
+    assert [r.key for r in mine] == [mail_key("<a@x>")] and mine[0].warn and mine[0].draft == "Hi Sam, …"
     assert mine[0].details[0] == "Sam wants a review"
-    assert [r.key for r in by_title["work/INBOX"].rows] == ["<c@x>"]
+    assert [r.key for r in by_title["work/INBOX"].rows] == [mail_key("<c@x>")]
     assert model.Badge("not reviewed") in by_title["work/INBOX"].rows[0].badges
     assert by_title["work/INBOX · FYI / noise"].folded
     assert p.count == 1
-    assert "mail <a@x>" in v.actions
+    assert f"mail {mail_key('<a@x>')} <a@x>" in v.actions
 
 
 def test_mail_read_again_as_answered_leaves_for_you_and_flagged_mail_joins_it(store):
     asked = _mail("<a@x>", "Please review", NOW - timedelta(hours=3), "INBOX", "can you look?")
     fyi = _mail("<b@x>", "Newsletter", NOW - timedelta(hours=2), "INBOX", "news")
     store.record([asked, fyi])
-    store.record_tags([Tag("<a@x>", "me", "request", "", None), Tag("<b@x>", "nobody", "noise", "", None)], NOW)
-    assert [r.key for r in _groups(store)["work/INBOX · for you"].rows] == ["<a@x>"]
+    tag_thread(store, [asked], "me", "request")
+    tag_thread(store, [fyi], "nobody", "noise")
+    assert [r.key for r in _groups(store)["work/INBOX · for you"].rows] == [mail_key("<a@x>")]
     # The next sync reads both again: the reader has answered one and flagged the other.
     store.record([replace(asked, answered=True), replace(fyi, flagged=True)])
     groups = _groups(store)
     [flagged] = groups["work/INBOX · for you"].rows
     [answered] = groups["work/INBOX"].rows
-    assert flagged.key == "<b@x>" and model.Badge("flagged", warn=True) in flagged.badges
-    assert answered.key == "<a@x>" and model.Badge("answered") in answered.badges
+    assert flagged.key == mail_key("<b@x>") and model.Badge("flagged", warn=True) in flagged.badges
+    assert answered.key == mail_key("<a@x>") and model.Badge("answered") in answered.badges
     assert _page(_view(store), "mail").count == 1
 
 
@@ -108,7 +108,7 @@ def test_a_thread_is_one_row_with_its_mails_oldest_first(store):
                        references=("<r@x>",)) for k in range(1, 5)]
     store.record([root, *replies])
     [row] = _groups(store)["work/INBOX"].rows
-    assert (row.title, row.key) == ("Plan", "<4@x>")
+    assert (row.title, row.key) == ("Plan", mail_key("<r@x>"))
     assert model.Badge("5 mails") in row.badges
     assert [line for line in row.details if line.startswith("reply") or line == "the plan"] == [
         "the plan", "reply 1", "reply 2", "reply 3", "reply 4"]

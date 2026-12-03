@@ -114,10 +114,14 @@ def summary(v: View) -> str:
 
 
 def _actions(d: Digest) -> frozenset[str]:
-    """New tickets, each new reminder, mail threads for the reader (mail_group 0), unread Teams chats, failed reads."""
+    """New tickets, each new reminder, mail threads for the reader (mail_group 0), unread Teams chats, failed reads.
+
+    A mail thread's action names its latest mail too, so each new mail in it is a new action.
+    """
     out = {x.key for x in d.new}
     out.update(f"reminders {x.key} {x.reminders}" for _, xs in d.open_by_state for x in xs if x.reminders)
-    out.update(f"mail {x.key}" for _, _, xs in d.mail for x in xs if mail_group(x, d.tags.get(x.key)) == 0)
+    out.update(f"mail {x.key} {x.latest.message_id}"
+               for _, _, xs in d.mail for x in xs if mail_group(x, d.tags.get(x.key)) == 0)
     if d.teams_enabled:
         out.update(f"teams {review_key(u)}" for u in d.teams_unread)
     for name, st in (("mail", d.mail_runs), ("teams", d.teams_runs)):
@@ -207,7 +211,7 @@ def _flag_badges(x: Thread) -> tuple[Badge, ...]:
 
 def _mail_row(x: Thread, d: Digest, t) -> Row:
     """Thread `x` as a row: its latest mail, opening to the review's summary and each mail's text, oldest first."""
-    tag, last = d.tags.get(x.key), x.latest
+    tag, latest = d.tags.get(x.key), x.latest
     details = []
     if tag and tag.summary:
         details.append(tag.summary)
@@ -219,11 +223,11 @@ def _mail_row(x: Thread, d: Digest, t) -> Row:
             details.append(m.body_text.strip())
         elif m.body_note:
             details.append(f"(text not kept: {m.body_note})")
-    count = (Badge(f"{len(x.mails)} mails"),) if len(x.mails) > 1 else ()
+    size_badge = (Badge(f"{len(x.mails)} mails"),) if len(x.mails) > 1 else ()
     return Row(
         title=clean(x.subject) or "(no subject)",
-        subtitle=f"{t(last.sent_at)} · {sender_name(last.sender)}",
-        badges=count + _tag_badges(tag) + _flag_badges(x),
+        subtitle=f"{t(latest.sent_at)} · {sender_name(latest.sender)}",
+        badges=size_badge + _tag_badges(tag) + _flag_badges(x),
         details=tuple(details),
         draft=tag.draft if tag else None,
         key=x.key,

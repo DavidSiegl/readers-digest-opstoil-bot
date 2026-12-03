@@ -1,7 +1,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
-from conftest import at, mail, make_config, thread
+from conftest import at, mail, mail_key, make_config, tag_thread, thread
 
 from readers_digest.digest import (
     Thread,
@@ -166,17 +166,16 @@ def test_threads_group_by_folder_and_thread_newest_first():
     got = threads([other, *reversed(plan), elsewhere])
     assert [[m.message_id for m in x.mails] for x in got] == [
         ["<t0@x>", "<t1@x>", "<t2@x>"], ["<l@x>"], ["<copy@x>"]]
-    assert (got[0].key, got[0].subject, got[0].latest.message_id) == ("<t2@x>", "Plan", "<t2@x>")
+    assert (got[0].key, got[0].subject, got[0].latest.message_id) == (mail_key("<t0@x>"), "Plan", "<t2@x>")
+    assert got[2].key == mail_key("<t0@x>", "Later")
 
 
 def test_new_mail_is_listed_by_group_with_its_tag_and_summary(store, cfg):
-    store.record([
-        mail("Newsletter", at(2), "<n@x>", folder="INBOX", sender="News <news@example.com>"),
-        mail("Lunch?", at(3), "<l@x>", folder="INBOX", sender="bob@example.com"),
-        mail("Please review", at(4), "<r@x>", folder="INBOX", sender="Sam Sender <sam@example.com>"),
-    ])
-    store.record_tags([Tag("<r@x>", "me", "request", "Sam wants\na review", None),
-                       Tag("<n@x>", "nobody", "noise", "", None)], at(5))
+    news = mail("Newsletter", at(2), "<n@x>", folder="INBOX", sender="News <news@example.com>")
+    asked = mail("Please review", at(4), "<r@x>", folder="INBOX", sender="Sam Sender <sam@example.com>")
+    store.record([news, mail("Lunch?", at(3), "<l@x>", folder="INBOX", sender="bob@example.com"), asked])
+    tag_thread(store, [asked], "me", "request", "Sam wants\na review")
+    tag_thread(store, [news], "nobody", "noise")
     text = format_digest(collect(store, cfg, at(1), at(5)), UTC)
     section = text.split("## New mail in work/INBOX since 2026-11-01 10:00 (3)\n\n")[1].split("\n\n---")[0]
     assert section.splitlines() == [
@@ -191,8 +190,9 @@ def test_new_mail_is_listed_by_group_with_its_tag_and_summary(store, cfg):
 
 
 def test_a_thread_is_one_line_with_its_latest_mail_and_how_many_it_holds(store, cfg):
-    store.record([*thread(5), mail("Lunch?", at(3), "<l@x>", folder="INBOX", sender="bob@example.com")])
-    store.record_tags([Tag("<t4@x>", "me", "question", "Bob asks about the plan", None)], at(6))
+    five = thread(5)
+    store.record([*five, mail("Lunch?", at(3), "<l@x>", folder="INBOX", sender="bob@example.com")])
+    tag_thread(store, five, "me", "question", "Bob asks about the plan")
     text = format_digest(collect(store, cfg, at(1), at(6)), UTC)
     section = text.split("## New mail in work/INBOX since 2026-11-01 10:00 (2)\n\n")[1].split("\n\n---")[0]
     assert section.splitlines() == [
