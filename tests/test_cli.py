@@ -344,10 +344,11 @@ def test_check_fails_a_mistyped_folder_and_suggests_the_right_name(home):
     assert "ok   work/INBOX" in lines
 
 
-def test_check_does_not_suggest_a_folder_the_server_lists_but_refuses_as_its_own_name(home):
-    server = FakeServer(listed=['LIST () "/" "Tickets"', 'LIST () "/" "INBOX"'])
+def test_check_suggests_nothing_for_a_folder_the_server_lists_but_refuses(home):
+    server = FakeServer(listed=['LIST () "/" "Tickets"', 'LIST () "/" "Tickets.old"', 'LIST () "/" "INBOX"'])
     del server.mailboxes["Tickets"]
     code, lines = run_check(home, server)
+    assert code == 1
     assert "FAIL work/Tickets: IMAP: EXAMINE Tickets: NO folder not found" in lines
 
 

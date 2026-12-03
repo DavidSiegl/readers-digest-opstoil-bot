@@ -32,11 +32,11 @@ def run(
 
     Checks: the config loads; per account, its password_command prints a
     password (never shown), LOGIN takes it (once, never retried), and each
-    configured folder opens (EXAMINE), else the closest names LIST shows are
-    suggested; with Teams enabled, the `teams` extra, Chromium, and that
-    teams-login has succeeded for the state db at `db`; the program of
-    [review] command is on PATH (it is not run). Reads no mail and writes
-    nothing. Each line goes to `out`.
+    configured folder opens (EXAMINE), else, for a name LIST does not
+    show, the closest names it does are suggested; with Teams enabled, the
+    `teams` extra, Chromium, and that teams-login has succeeded for the
+    state db at `db`; the program of [review] command is on PATH (it is not
+    run). Reads no mail and writes nothing. Each line goes to `out`.
     `which` stands in for shutil.which and `connect` for opening an IMAP
     connection (imap.session), in tests.
     """
@@ -80,9 +80,9 @@ def _account(a: Account, timeout: float, connect: Callable | None) -> Iterator[L
     yield from [(password_line, None), (login_line, None)]
     for f in a.folders:
         why = found.refused.get(f.name)
-        if why is not None:
-            # A folder LIST shows that EXAMINE refused is no typo: it is not offered as its own fix.
-            close = get_close_matches(f.name, [n for n in found.listed if n != f.name], n=3, cutoff=0.6)
+        # A refused name that LIST shows is spelled right, so only an unlisted one gets suggestions.
+        if why is not None and f.name not in found.listed:
+            close = get_close_matches(f.name, list(dict.fromkeys(found.listed)), n=3, cutoff=0.6)
             why += f"; did you mean {', '.join(close)}?" if close else ""
         yield f"{a.name}/{f.name}", why
 
