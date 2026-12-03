@@ -19,6 +19,13 @@ Features a fuller version could have; none is started.
 
 ## Open issues
 
+- **The reopen count reads every state mail on each refresh.**
+  `Store.state_history` reads and converts every state-naming mail in the
+  store, for all tickets and all time, on each `collect` (each digest and
+  window refresh), though the count uses only listed tickets' mail within
+  window_days plus the state before it; the cost grows with retention
+  (review 18). Closed by narrowing the query to mail since the earliest
+  window's start plus each ticket's last state before it.
 - **The window's snooze buttons have not run anywhere.** digest/04 asks
   for a manual run of `readers-digest gui`, but GTK 4 and libadwaita are
   missing where it was written, and gui/window.py is omitted from
