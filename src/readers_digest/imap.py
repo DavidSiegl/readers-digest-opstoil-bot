@@ -1,8 +1,9 @@
 """Read new mail from an IMAP account, read-only.
 
 The mailbox is the reader's own, and this tool only looks: it sends
-CAPABILITY, STARTTLS, LOGIN, EXAMINE (never SELECT), UID SEARCH, UID FETCH
-of FLAGS, RFC822.SIZE and BODY.PEEK (never BODY, which sets \\Seen), and LOGOUT.
+CAPABILITY, STARTTLS, LOGIN, LIST, EXAMINE (never SELECT), UID SEARCH, UID
+FETCH of FLAGS, RFC822.SIZE and BODY.PEEK (never BODY, which sets \\Seen),
+and LOGOUT.
 Nothing it does changes a flag, moves a mail or shows in another client.
 """
 
@@ -43,6 +44,11 @@ _FLAGS = re.compile(rb"\bFLAGS \(([^)]*)\)")
 _MSG_ID = re.compile(r"<[^<>\s]+>")
 # An RFC 2047 Q-encoded word, its text matched as raw bytes so that 8-bit ones are part of it.
 _Q_WORD = re.compile(rb"=\?[^?\s]+\?[qQ]\?[^?\s]*\?=")
+# A LIST reply (RFC 3501, 7.2.2) up to its mailbox name: the name attributes
+# and the hierarchy delimiter, a quoted character or NIL.
+_LIST_REPLY = re.compile(rb'\(([^)]*)\) (?:"(?:[^"\\]|\\.)*"|NIL) ', re.IGNORECASE)
+# Name attributes of a LIST entry that cannot be examined (RFC 3501, 7.2.2; RFC 5258, 3).
+_NOT_SELECTABLE = {b"\\noselect", b"\\nonexistent"}
 
 
 class SourceError(Exception):
@@ -166,6 +172,50 @@ def session(
         # The work is done or has failed already: a lost LOGOUT changes neither.
         with suppress(OSError, imaplib.IMAP4.error):
             m.logout()
+
+
+def folders(
+    account: Account,
+    password: str,
+    timeout: float,
+    *,
+    connect: Callable[[Account, float], imaplib.IMAP4] | None = None,
+) -> list[str]:
+    """The names of the folders on `account`'s server that can be examined, as a mail client shows them.
+
+    Names come in the server's order, decoded from modified UTF-7, as the
+    names in the config are written. One session, one LIST. Raises
+    SourceError as session() does, and "IMAP" when the server refuses LIST
+    or the connection breaks. `connect` stands in for opening the connection
+    in tests.
+    """
+    with session(account, password, timeout, connect=connect) as m:
+        try:
+            typ, replies = m.list()
+        except (OSError, imaplib.IMAP4.error) as e:
+            raise SourceError("IMAP", f"LIST at {account.host}: {e}") from e
+        require_ok(typ, replies, f"LIST at {account.host}")
+    return [name for line in replies if line is not None and (name := _listed(line)) is not None]
+
+
+def _listed(line: bytes | tuple[bytes, bytes]) -> str | None:
+    """The mailbox name of one entry of imaplib's LIST data; None if it cannot be examined or does not parse.
+
+    imaplib gives an entry whose name came as a literal as a pair: the line
+    up to the literal, and the literal.
+    """
+    head, literal = line if isinstance(line, tuple) else (line, None)
+    m = _LIST_REPLY.match(head)
+    if m is None or _NOT_SELECTABLE & set(m[1].lower().split()):
+        return None
+    raw = head[m.end():]
+    if literal is not None:
+        name = literal
+    elif raw.startswith(b'"') and raw.endswith(b'"') and len(raw) > 1:
+        name = re.sub(rb"\\(.)", rb"\1", raw[1:-1])
+    else:
+        name = raw
+    return unquote_utf7(name.decode("ascii", errors="replace"))
 
 
 def _connect(a: Account, timeout: float) -> imaplib.IMAP4:
@@ -471,6 +521,23 @@ def require_ok(typ: str, data: list, what: str) -> None:
 
 def _imap_date(d: date) -> str:
     return f"{d.day:02d}-{_MONTHS[d.month - 1]}-{d.year}"
+
+
+def unquote_utf7(name: str) -> str:
+    """`name` in IMAP's modified UTF-7 (RFC 3501, 5.1.3) as a mail client shows it; quote_mailbox's inverse.
+
+    A shift that does not decode is left as it is.
+    """
+    def decode(m: re.Match) -> str:
+        if not m[1]:
+            return "&"
+        b64 = m[1].replace(",", "/")
+        try:
+            return base64.b64decode(b64 + "=" * (-len(b64) % 4)).decode("utf-16-be")
+        except (ValueError, UnicodeDecodeError):
+            return m[0]
+
+    return re.sub(r"&([A-Za-z0-9+,]*)-", decode, name)
 
 
 def quote_mailbox(mailbox: str) -> str:

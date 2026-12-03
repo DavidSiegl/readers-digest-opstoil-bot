@@ -26,7 +26,7 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 # Everything fetch may ever send. imaplib itself sends CAPABILITY: on connect
 # in older releases, after LOGIN in newer ones (3.13.18), which take the
 # capabilities the greeting carries instead.
-READ_ONLY = {"CAPABILITY", "LOGIN", "EXAMINE", "UID SEARCH", "UID FETCH", "LOGOUT"}
+READ_ONLY = {"CAPABILITY", "LOGIN", "LIST", "EXAMINE", "UID SEARCH", "UID FETCH", "LOGOUT"}
 # A fetch item that would set \Seen.
 NON_PEEK_BODY = re.compile(r"(?<!\.PEEK)\bBODY\[")
 
@@ -76,12 +76,14 @@ class FakeServer:
     mailboxes: {folder: {uid: (internal date, raw message)}}; both of CONFIG's
     folders exist, empty, unless given. flags: {(folder, uid): the message's
     flags, as FETCH FLAGS lists them}; a message not in it has none.
-    `commands` logs every command sent, without its tag and with LOGIN's
-    password left out.
+    `listed`, if given, replaces LIST's untagged replies, which otherwise
+    name each mailbox. `commands` logs every command sent, without its tag
+    and with LOGIN's password left out.
     """
 
-    def __init__(self, mailboxes=None, uidvalidity=7, flags=None):
+    def __init__(self, mailboxes=None, uidvalidity=7, flags=None, listed=None):
         self.mailboxes = {"Tickets": {}, "INBOX": {}, **(mailboxes or {})}
+        self.listed = listed
         self.flags = flags or {}
         self.uidvalidity = uidvalidity
         self.folder = None
@@ -129,6 +131,12 @@ class FakeServer:
         self.folder = folder
         return [f"{len(self.messages)} EXISTS", f"OK [UIDVALIDITY {self.uidvalidity}]",
                 "OK [READ-ONLY] EXAMINE completed"]
+
+    def _list(self, cmd):
+        if self.listed is not None:
+            return [*self.listed, "OK LIST completed"]
+        quoted = ['"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"' for name in self.mailboxes]
+        return [*(f'LIST (\\HasNoChildren) "/" {q}' for q in quoted), "OK LIST completed"]
 
     def _uid_search(self, cmd):
         _, _, key, arg = cmd.split(" ")
@@ -201,10 +209,23 @@ def run(server, cfg, cursors=None, password=PASSWORD, flags_since=TODAY, **sync)
         return fetch(cfg.accounts[0], password, cursors or {}, TODAY, flags_since, replace(cfg.sync, **sync),
                      connect=lambda a, t: FakeIMAP(server))
     finally:
-        for cmd in server.commands:
-            assert verb(cmd) in READ_ONLY, cmd
-            assert not NON_PEEK_BODY.search(cmd), cmd
-        assert server.commands[-1] == "LOGOUT"
+        assert_read_only(server)
+
+
+def list_folders(server, cfg, password=PASSWORD):
+    """imap.folders of CONFIG's account on `server`, checked afterwards as `run` checks fetch."""
+    try:
+        return imap.folders(cfg.accounts[0], password, 5, connect=lambda a, t: FakeIMAP(server))
+    finally:
+        assert_read_only(server)
+
+
+def assert_read_only(server):
+    """Only READ_ONLY commands went to `server`, no FETCH asked for a non-PEEK body, and LOGOUT came last."""
+    for cmd in server.commands:
+        assert verb(cmd) in READ_ONLY, cmd
+        assert not NON_PEEK_BODY.search(cmd), cmd
+    assert server.commands[-1] == "LOGOUT"
 
 
 def by_folder(results):
@@ -494,6 +515,58 @@ def test_encoded_words_are_decoded_beside_any_text(cfg, subject, decoded):
 def test_folder_names_go_out_in_modified_utf7():
     assert imap.quote_mailbox("~peter/mail/台北/日本語") == '"~peter/mail/&U,BTFw-/&ZeVnLIqe-"'  # RFC 3501 5.1.3
     assert imap.quote_mailbox('Éléments envoyés & "co"') == '"&AMk-l&AOk-ments envoy&AOk-s &- \\"co\\""'
+
+
+def test_modified_utf7_names_decode_back():
+    assert imap.unquote_utf7("~peter/mail/&U,BTFw-/&ZeVnLIqe-") == "~peter/mail/台北/日本語"
+    assert imap.unquote_utf7("&AMk-l&AOk-ments envoy&AOk-s &- co") == "Éléments envoyés & co"
+    assert imap.unquote_utf7("&Zm9v!-") == "&Zm9v!-"  # not a shift: left as it is
+
+
+# --- folders (LIST) ---------------------------------------------------------
+
+
+def test_folders_lists_the_servers_folders_in_one_session(cfg):
+    server = FakeServer({"Archive/2026": {}})
+    assert list_folders(server, cfg) == ["Tickets", "INBOX", "Archive/2026"]
+    assert [verb(c) for c in server.commands if verb(c) != "CAPABILITY"] == ["LOGIN", "LIST", "LOGOUT"]
+
+
+def test_folders_reads_quoted_atom_and_literal_names_and_drops_those_that_cannot_be_examined(cfg):
+    server = FakeServer(listed=[
+        'LIST (\\HasChildren) "/" INBOX',
+        'LIST (\\Noselect \\HasChildren) "/" "[Gmail]"',
+        'LIST (\\NonExistent) NIL "Gone"',
+        'LIST () "/" "Say \\"hi\\" \\\\ bye"',
+        'LIST (\\Sent) "." "&AMk-l&AOk-ments envoy&AOk-s"',
+        b'* LIST () "/" {9}\r\nTick ets!\r\n',
+    ])
+    assert list_folders(server, cfg) == ["INBOX", 'Say "hi" \\ bye', "Éléments envoyés", "Tick ets!"]
+
+
+def test_folders_raises_when_the_server_refuses_list(cfg):
+    server = FakeServer()
+    server._list = lambda cmd: ["NO LIST not allowed"]
+    with pytest.raises(SourceError, match="IMAP: LIST at imap.example.com: NO"):
+        list_folders(server, cfg)
+
+
+def test_folders_raises_when_the_connection_breaks_during_list(cfg):
+    def broken(cmd):
+        raise OSError("connection reset")
+
+    server = FakeServer()
+    server._list = broken
+    with pytest.raises(SourceError, match="IMAP: LIST at imap.example.com: .*connection reset"):
+        list_folders(server, cfg)
+
+
+def test_folders_raises_a_rejected_login_without_listing(cfg):
+    server = FakeServer()
+    with pytest.raises(SourceError) as e:
+        list_folders(server, cfg, password="wrong")
+    assert e.value.login_rejected
+    assert "LIST" not in [verb(c) for c in server.commands]
 
 
 def test_a_non_ascii_folder_is_examined_by_its_encoded_name(cfg):

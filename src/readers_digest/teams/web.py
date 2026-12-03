@@ -92,6 +92,15 @@ def last_login(db: Path) -> datetime | None:
         return None
 
 
+def chromium_installed() -> bool:
+    """Whether the Chromium that browser() starts is installed (`playwright install chromium`); starts no browser.
+
+    Raises PlaywrightError when Playwright's driver cannot start.
+    """
+    with sync_playwright() as p:
+        return Path(p.chromium.executable_path).exists()
+
+
 @contextmanager
 def browser(db: Path, settings: TeamsSettings, headed: bool = False) -> Iterator[BrowserContext]:
     """The Teams profile of `db`, open in Chromium, closed when the block ends; writes to the chat service fail.

@@ -1,13 +1,15 @@
 import importlib.util
 import os
+import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from conftest import CONFIG, at, mail
+from test_imap import PASSWORD, USER, FakeIMAP, FakeServer
 
-from readers_digest import cli
+from readers_digest import check, cli
 from readers_digest.store import Store
 
 
@@ -285,3 +287,107 @@ def test_match_reads_a_body_given_inline_or_from_a_file(home, capsys):
     assert "state:    Closed" in capsys.readouterr().out
     assert main(home, "match", "[JIRA] (OPS-7) Disk full", "--body-file", str(home / "missing.txt")) == 1
     assert "cannot read --body-file" in capsys.readouterr().err
+
+
+# --- check --------------------------------------------------------------------
+
+
+class FakeWeb:
+    """Stands in for readers_digest.teams.web, which needs Playwright: Chromium installed, logged in at `login`."""
+
+    class PlaywrightError(Exception):
+        pass
+
+    def __init__(self, chromium=True, login=datetime(2026, 12, 1, 9, 0, tzinfo=UTC)):
+        self.chromium, self.login = chromium, login
+
+    def chromium_installed(self):
+        if isinstance(self.chromium, Exception):
+            raise self.chromium
+        return self.chromium
+
+    def last_login(self, db):
+        return self.login
+
+
+def run_check(home, server, extra="", base=CONFIG, on_path=("llm",)):
+    """check.run on CONFIG + `extra` against `server`; (exit status, the lines it printed)."""
+    path = home / "check.toml"
+    # The password FakeServer takes.
+    path.write_text(base.replace('["printf", "secret"]', f"""["printf", "%s", '{PASSWORD}']""") + extra)
+    lines = []
+    code = check.run(path, home / "db" / "state.db", out=lines.append,
+                     which=lambda p: f"/usr/bin/{p}" if p in on_path else None,
+                     connect=lambda a, t: FakeIMAP(server))
+    return code, lines
+
+
+def test_check_passes_a_working_setup_and_lists_every_check(home, monkeypatch):
+    monkeypatch.setitem(sys.modules, "readers_digest.teams.web", FakeWeb())
+    code, lines = run_check(home, FakeServer(), '\n[review]\ncommand = ["llm", "-m", "x"]\n[teams]\nenabled = true\n')
+    assert code == 0
+    assert [ln.split(" ", 1)[0] for ln in lines] == ["ok"] * len(lines)
+    assert [ln[5:] for ln in lines[1:]] == [
+        "work: password_command", "work: LOGIN as alex@example.com at imap.example.com", "work/Tickets",
+        "work/INBOX", "teams: Playwright", "teams: Chromium",
+        f"teams: login, last on {datetime(2026, 12, 1, 9, 0, tzinfo=UTC).astimezone():%Y-%m-%d %H:%M}",
+        "review: llm"]
+
+
+def test_check_fails_a_mistyped_folder_and_suggests_the_right_name(home):
+    base = CONFIG.replace('name = "Tickets"', 'name = "Tikets"')
+    code, lines = run_check(home, FakeServer({"Archive": {}}), base=base)
+    assert code == 1
+    assert "FAIL work/Tikets: not on the server; did you mean Tickets?" in lines
+    assert "ok   work/INBOX" in lines
+
+
+def test_check_takes_inbox_in_any_case_and_says_nothing_close_when_nothing_is(home):
+    base = CONFIG.replace('name = "INBOX"', 'name = "inbox"').replace('name = "Tickets"', 'name = "Zzz"')
+    code, lines = run_check(home, FakeServer(), base=base)
+    assert "ok   work/inbox" in lines
+    assert "FAIL work/Zzz: not on the server" in lines
+
+
+def test_check_does_not_log_in_without_a_password(home):
+    server = FakeServer()
+    code, lines = run_check(home, server, base=CONFIG.replace('["printf", "secret"]', '["false"]'))
+    assert code == 1
+    assert lines[1:] == ["FAIL work: password_command: password: false exited 1"]
+    assert server.commands == []
+
+
+def test_check_logs_in_once_and_lists_no_folders_when_login_is_rejected(home):
+    server = FakeServer()
+    code, lines = run_check(home, server, base=CONFIG.replace('["printf", "secret"]', '["printf", "wrong"]'))
+    assert code == 1
+    assert lines[-1].startswith("FAIL work: LOGIN as alex@example.com at imap.example.com: IMAP: LOGIN")
+    assert [c for c in server.commands if c.startswith("LOGIN")] == [f"LOGIN {USER}"]
+
+
+def test_check_fails_a_review_command_not_on_path_without_running_it(home):
+    code, lines = run_check(home, FakeServer(), '\n[review]\ncommand = ["nosuch"]\n', on_path=())
+    assert code == 1
+    assert lines[-1] == "FAIL review: nosuch: not found on PATH"
+
+
+@pytest.mark.parametrize("web, line", [
+    (None, "FAIL teams: Playwright: Playwright is not installed: install the `teams` extra, then run"
+           " `playwright install chromium`"),
+    (FakeWeb(chromium=False), "FAIL teams: Chromium: not installed: run `playwright install chromium`"),
+    (FakeWeb(chromium=FakeWeb.PlaywrightError("driver gone")), "FAIL teams: Chromium: driver gone"),
+    (FakeWeb(login=None), "FAIL teams: login: no Teams login yet: run readers-digest teams-login"),
+])
+def test_check_says_what_teams_lacks(home, monkeypatch, web, line):
+    # None in sys.modules makes the import fail, as without the extra.
+    monkeypatch.setitem(sys.modules, "readers_digest.teams.web", web)
+    code, lines = run_check(home, FakeServer(), "\n[teams]\nenabled = true\n")
+    assert code == 1
+    assert lines[-1] == line
+
+
+def test_check_reports_a_config_that_does_not_load(home, capsys):
+    (home / "config.toml").write_text(CONFIG + "\n[sync]\nnosuch = 1\n")
+    assert main(home, "check") == 1
+    [line] = capsys.readouterr().out.splitlines()
+    assert line.startswith(f"FAIL config {home / 'config.toml'}: ") and "nosuch" in line
