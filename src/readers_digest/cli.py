@@ -315,6 +315,8 @@ def match(cfg: Config, subject: str, sender: str, body: str = "", body_file: Pat
           f"title:    {m.title}\nstate:    {m.state}\ncategory: {m.category}")
     if m.url:
         print(f"url:      {m.url}")
+    if m.section:
+        print(f"section:  {m.section}")
     return EXIT_OK
 
 

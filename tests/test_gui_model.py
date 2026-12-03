@@ -1,10 +1,11 @@
 """gui.model: what the window shows of a digest. Pure, so no GTK is needed."""
 
+import tomllib
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from conftest import mail_key, tag_thread
+from conftest import ALERT_REMINDER_RULE, ALERT_RULE, mail_key, tag_thread
 
 from readers_digest.config import parse
 from readers_digest.digest import collect
@@ -16,13 +17,14 @@ NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 SINCE = NOW - timedelta(days=1)
 
 
-def _cfg(teams: bool = False):
+def _cfg(teams: bool = False, rules: str = ""):
+    """The window's test config; `rules` is TOML of [[rule]] tables tried after its own."""
     return parse({
         "account": [{"name": "work", "host": "imap.example.com", "user": "a@example.com",
                      "password_command": ["true"],
                      "folder": [{"name": "Tickets", "role": "tickets"}, {"name": "INBOX", "role": "mail"}]}],
         "rule": [{"name": "t", "subject": r"^\[(?P<ticket>T-\d+)\] (?P<title>.+?)(?: is (?P<state>\w+))?$",
-                  "url": "https://tracker.example.com/{ticket}"}],
+                  "url": "https://tracker.example.com/{ticket}"}, *tomllib.loads(rules).get("rule", [])],
         "teams": {"enabled": teams},
     })
 
@@ -246,6 +248,32 @@ def test_a_reopened_tickets_row_has_a_badge_saying_how_often_open_snoozed_or_clo
     rows = {r.key: r for g in groups.values() for r in g.rows}
     assert [r.key for r in groups["Snoozed"].rows] == ["ticket::T-2"]
     assert all(model.Badge("reopened 1×") in rows[f"ticket::T-{n}"].badges for n in (1, 2, 3))
+
+
+def test_a_section_is_a_group_of_its_open_tickets_then_those_closed_since(tmp_path):
+    cfg = _cfg(rules=ALERT_RULE)
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([_mail("<1@x>", "[FIRING:1] HighCPU", NOW - timedelta(hours=3)),
+                      _mail("<2@x>", "[FIRING:1] OldDisk", NOW - timedelta(hours=3)),
+                      _mail("<3@x>", "[RESOLVED] OldDisk", NOW - timedelta(hours=2))])
+        v = _view(store, cfg)
+    page = _page(v, "tickets")
+    [alerts] = [g for g in page.groups if g.title == "Alerts"]
+    assert [(r.key, r.ticket) for r in alerts.rows] == [("ticket:am:HighCPU", "am:HighCPU"),
+                                                        ("ticket:am:OldDisk", None)]
+    assert page.count == 1 and "ticket:am:HighCPU" in v.actions
+    assert all(r.key == "" or "am:" not in r.key for g in page.groups if g.title != "Alerts" for r in g.rows)
+
+
+def test_a_sections_ticket_that_opened_since_is_new_and_its_reminders_light_the_tray(tmp_path):
+    cfg = _cfg(rules=ALERT_RULE + ALERT_REMINDER_RULE)
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record([_mail("<1@x>", "[FIRING:1] HighCPU", NOW - timedelta(hours=3)),
+                      _mail("<2@x>", "Still firing: HighCPU", NOW - timedelta(hours=2))])
+        v = _view(store, cfg)
+    [row] = [r for g in _page(v, "tickets").groups if g.title == "Alerts" for r in g.rows]
+    assert model.Badge("new") in row.badges
+    assert "reminders ticket:am:HighCPU 1" in v.actions
 
 
 def test_open_rows_offer_snooze_and_closed_rows_do_not(store):

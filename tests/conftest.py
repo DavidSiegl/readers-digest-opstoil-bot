@@ -41,6 +41,26 @@ state_order = ["Open", "In Progress"]
 '''
 
 
+# Alertmanager-style mail, listed in a section of its own; "[RESOLVED] X" closes alert X.
+ALERT_RULE = r'''
+[[rule]]
+name = "alert"
+tracker = "am"
+section = "Alerts"
+category = "OPS"
+subject = '^\[(?P<state>FIRING|RESOLVED)(?::\d+)?\] (?P<ticket>\S+)'
+'''
+
+# A reminder about an alert of ALERT_RULE, from a rule that names no section.
+ALERT_REMINDER_RULE = r'''
+[[rule]]
+name = "alert-reminder"
+tracker = "am"
+kind = "reminder"
+subject = '^Still firing: (?P<ticket>\S+)'
+'''
+
+
 def make_config(extra: str = "", base: str = CONFIG) -> config.Config:
     """The test config, with the TOML in `extra` appended."""
     return config.parse(tomllib.loads(base + extra))

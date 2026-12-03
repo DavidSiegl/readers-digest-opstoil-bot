@@ -110,6 +110,15 @@ sender = '@helpdesk\.example\.com$'
 category = "Helpdesk"
 url = "https://helpdesk.example.com/requests/{ticket}"
 
+# Alertmanager mail: "[FIRING:2] HighCPU" opens alert HighCPU, "[RESOLVED] HighCPU"
+# closes it (closed_states). Its alerts get a section of their own.
+# [[rule]]
+# name = "alerts"
+# tracker = "alertmanager"
+# subject = '^\[(?P<state>FIRING|RESOLVED)(?::\d+)?\] (?P<ticket>\S+)'
+# category = "OPS"
+# section = "Alerts"
+
 # ---------------------------------------------------------------------------
 [sync]
 # backfill_days = 30      # days a folder's first sync reads

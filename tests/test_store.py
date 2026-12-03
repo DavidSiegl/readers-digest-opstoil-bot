@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, timedelta
 
 import pytest
-from conftest import CONFIG, at, mail, make_config
+from conftest import ALERT_REMINDER_RULE, ALERT_RULE, CONFIG, at, mail, make_config
 
 from readers_digest.digest import collect, format_digest
 from readers_digest.store import SCHEMA_VERSION, Cursor, Snooze, Source, Store, Tag, Ticket
@@ -141,6 +141,17 @@ def test_changed_rules_rematch_stored_mail(tmp_path, cfg):
         assert s.tickets() == []
 
 
+def test_a_ticket_has_the_section_of_its_newest_mail_whose_rule_names_one(tmp_path):
+    db, cfg = tmp_path / "state.db", make_config(ALERT_RULE + ALERT_REMINDER_RULE)
+    with Store(db, cfg.rules) as s:
+        s.record([mail("[FIRING:1] HighCPU", at(1)), mail("Still firing: HighCPU", at(2)),
+                  mail("[OPS-1] disk is now Open", at(1))])
+        assert {t.id: t.section for t in s.tickets()} == {"HighCPU": "Alerts", "OPS-1": None}
+    unsectioned = make_config(ALERT_RULE.replace('section = "Alerts"\n', "") + ALERT_REMINDER_RULE)
+    with Store(db, unsectioned.rules) as s:
+        assert {t.id: t.section for t in s.tickets()} == {"HighCPU": None, "OPS-1": None}
+
+
 # Jira's subjects name no state; its body's "Status:" line does, when the mail changed it.
 JIRA_RULE = """
 [[rule]]
@@ -190,8 +201,11 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
         assert [tuple(r) for r in s.con.execute("SELECT role, head FROM message")] == [("mail", None)]
 
 
-# The message columns each schema version added, newest first.
-ADDED_COLUMNS = {6: ("gone",), 5: ("answered", "flagged"), 4: ("in_reply_to", "refs", "thread_id"), 3: ("head",)}
+# The columns each schema version added, as (table, column), newest first.
+ADDED_COLUMNS = {10: (("message", "section"), ("ticket", "section")), 6: (("message", "gone"),),
+                 5: (("message", "answered"), ("message", "flagged")),
+                 4: (("message", "in_reply_to"), ("message", "refs"), ("message", "thread_id")),
+                 3: (("message", "head"),)}
 
 
 # The tables each schema version added, newest first.
@@ -203,8 +217,8 @@ def downgrade(db, version: int) -> None:
     con = sqlite3.connect(db)
     for v, columns in ADDED_COLUMNS.items():
         if v > version:
-            for c in columns:
-                con.execute(f"ALTER TABLE message DROP COLUMN {c}")
+            for table, c in columns:
+                con.execute(f"ALTER TABLE {table} DROP COLUMN {c}")
     for v, tables in ADDED_TABLES.items():
         if v > version:
             for t in tables:
@@ -212,6 +226,15 @@ def downgrade(db, version: int) -> None:
     con.execute(f"PRAGMA user_version = {version}")
     con.commit()
     con.close()
+
+
+def test_a_version_9_db_gives_its_tickets_their_rules_sections(tmp_path):
+    db, cfg = tmp_path / "state.db", make_config(ALERT_RULE)
+    with Store(db, cfg.rules) as s:
+        s.record([mail("[FIRING:1] HighCPU", at(1))])
+    downgrade(db, 9)
+    with Store(db, cfg.rules) as s:
+        assert [(t.id, t.section) for t in s.tickets()] == [("HighCPU", "Alerts")]
 
 
 def test_a_version_6_db_drops_the_tags_of_single_mails_and_keeps_those_of_teams(tmp_path, cfg):
