@@ -42,7 +42,9 @@ SCHEMA = """
 -- thread_id is Mail.thread_id. refs is NULL, and thread_id the mail's own
 -- Message-ID, for mail stored before version 4 until a sync reads it again.
 -- answered and flagged are Mail.answered and Mail.flagged (0 or 1) as the
--- last sync that read the mail in its folder found them.
+-- last sync that read the mail in its folder found them. gone is 1 for mail
+-- of a mail folder that the last sync no longer found there (mark_gone):
+-- moved or deleted in another client; the digest leaves it out.
 CREATE TABLE IF NOT EXISTS message (
     message_id TEXT PRIMARY KEY,
     account    TEXT NOT NULL,
@@ -59,6 +61,7 @@ CREATE TABLE IF NOT EXISTS message (
     thread_id  TEXT,
     answered   INTEGER NOT NULL DEFAULT 0,
     flagged    INTEGER NOT NULL DEFAULT 0,
+    gone       INTEGER NOT NULL DEFAULT 0,
     kind       TEXT NOT NULL,
     ticket_id  TEXT,
     title      TEXT,
@@ -162,7 +165,7 @@ CREATE TABLE IF NOT EXISTS meta (
 # and unchanged rules runs none of SCHEMA. A change to a table that exists
 # also needs a step in _upgrade that takes an older db's rows there; an added
 # one needs none, since _upgrade runs SCHEMA on any older db.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 @dataclass(frozen=True)
@@ -384,6 +387,10 @@ class Store:
                 # counts as neither until a sync reads it again (record).
                 for column in ("answered", "flagged"):
                     self.con.execute(f"ALTER TABLE message ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+            if version in (1, 2, 3, 4, 5):
+                # Version 6 marks mail gone from its folder. Mail stored
+                # before is not, until a sync finds it gone (mark_gone).
+                self.con.execute("ALTER TABLE message ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")
             for statement in _statements(SCHEMA):
                 self.con.execute(statement)
             self.con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -472,16 +479,46 @@ class Store:
         """Give each stored mail of `mails` the flags (answered, flagged) it has there, atomically.
 
         Only a mail read in the folder it was stored from counts: a copy
-        elsewhere has flags of its own. Stores no mail that is not stored.
+        elsewhere has flags of its own. A stored mail gone from its folder
+        (mark_gone) and read in another `mail` folder was moved there: it
+        is the mail of that folder from now on, and no longer gone. Stores
+        no mail that is not stored.
         """
         with self._transaction():
             for m in mails:
                 self._update_flags(m)
 
     def _update_flags(self, m: Mail) -> None:
+        if m.role == "mail":
+            self.con.execute("UPDATE message SET account = ?, folder = ?, gone = 0"
+                             " WHERE message_id = ? AND gone = 1 AND role = 'mail'",
+                             (m.account, m.folder, m.message_id))
         self.con.execute("UPDATE message SET answered = ?, flagged = ?"
                          " WHERE message_id = ? AND account = ? AND folder = ?",
                          (m.answered, m.flagged, m.message_id, m.account, m.folder))
+
+    def mark_gone(self, account: str, folder: str, since: datetime, present: Iterable[str]) -> int:
+        """Mark the mail stored from `account`'s `folder`, sent at or after `since`, gone unless in `present`.
+
+        `present` holds the Message-IDs of every mail in the folder sent
+        since then (imap.FolderResult.complete_since); a mail in it that was
+        marked gone is no longer, as it was moved back. Only mail of a
+        `mail` folder is marked: a ticket's history keeps all its mail.
+        Mail sent before `since` is left as it is. Returns how many mails
+        are marked gone now that were not. Raises ValueError for a `since`
+        without a timezone.
+        """
+        with self._transaction():
+            self.con.execute("CREATE TEMP TABLE IF NOT EXISTS present (message_id TEXT PRIMARY KEY)")
+            self.con.execute("DELETE FROM temp.present")
+            self.con.executemany("INSERT OR IGNORE INTO temp.present (message_id) VALUES (?)",
+                                 [(mid,) for mid in present])
+            scope = "account = ? AND folder = ? AND role = 'mail' AND sent_at >= ?"
+            args = (account, folder, _utc(since))
+            self.con.execute(f"UPDATE message SET gone = 0 WHERE {scope} AND gone = 1"
+                             " AND message_id IN (SELECT message_id FROM temp.present)", args)
+            return self.con.execute(f"UPDATE message SET gone = 1 WHERE {scope} AND gone = 0"
+                                    " AND message_id NOT IN (SELECT message_id FROM temp.present)", args).rowcount
 
     def _add_head(self, message_id: str, head: str) -> set[tuple[str, str]]:
         """Give stored message `message_id`, stored from a tickets folder, `head` if it has none; match it again.
@@ -516,7 +553,7 @@ class Store:
         ]
 
     def mail(self, since: datetime) -> list[Mail]:
-        """Mail of `mail` folders that no rule matched, sent at or after `since`, newest first."""
+        """Mail of `mail` folders that no rule matched, sent at or after `since`, newest first; none that is gone."""
         return self._of_kind(Kind.MAIL, since)
 
     def unparsed_mail(self, since: datetime | None = None) -> list[Mail]:
@@ -525,7 +562,7 @@ class Store:
 
     def _of_kind(self, kind: Kind, since: datetime | None) -> list[Mail]:
         rows = self.con.execute(
-            "SELECT * FROM message WHERE kind = ? AND sent_at >= ? ORDER BY sent_at DESC, message_id",
+            "SELECT * FROM message WHERE kind = ? AND sent_at >= ? AND NOT gone ORDER BY sent_at DESC, message_id",
             (kind.value, "" if since is None else _utc(since)),
         )
         return [_mail(r) for r in rows]

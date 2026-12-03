@@ -177,7 +177,7 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The message columns each schema version added, newest first.
-ADDED_COLUMNS = {5: ("answered", "flagged"), 4: ("in_reply_to", "refs", "thread_id"), 3: ("head",)}
+ADDED_COLUMNS = {6: ("gone",), 5: ("answered", "flagged"), 4: ("in_reply_to", "refs", "thread_id"), 3: ("head",)}
 
 
 def downgrade(db, version: int) -> None:
@@ -424,3 +424,54 @@ def test_a_teams_message_later_in_the_read_positions_second_stays_unread(store):
     assert store.expire_text(at(10)) == 0
     [c], [m] = store.teams()
     assert (c.read_at, m.sent_at) == (read, later.sent_at)
+
+
+# --- gone from the folder -----------------------------------------------------
+
+
+def test_mark_gone_hides_mail_no_longer_in_its_folder_and_shows_it_again_when_it_returns(store):
+    kept, deleted = mail("Lunch?", at(2), "<1@x>", folder="INBOX"), mail("Fwd", at(2), "<2@x>", folder="INBOX")
+    store.record([kept, deleted])
+    assert store.mark_gone("work", "INBOX", at(1), ["<1@x>"]) == 1
+    assert [m.message_id for m in store.mail(at(1))] == ["<1@x>"]
+    assert store.mark_gone("work", "INBOX", at(1), ["<1@x>"]) == 0  # gone already
+    assert store.mark_gone("work", "INBOX", at(1), ["<1@x>", "<2@x>"]) == 0
+    assert {m.message_id for m in store.mail(at(1))} == {"<1@x>", "<2@x>"}
+
+
+def test_mark_gone_leaves_older_mail_other_folders_and_ticket_mail_alone(store):
+    store.record([mail("Old", at(1), "<old@x>", folder="INBOX"), mail("Other", at(3), "<o@x>", folder="Later"),
+                  mail("[OPS-1] Disk full is now Open", at(3), "<t@x>")])
+    assert store.mark_gone("work", "INBOX", at(2), []) == 0
+    assert store.mark_gone("work", "Tickets", at(2), []) == 0
+    assert {m.message_id for m in store.mail(at(1))} == {"<old@x>", "<o@x>"}
+    assert [t.id for t in store.tickets()] == ["OPS-1"]
+
+
+def test_a_gone_mail_read_in_another_mail_folder_moved_there(store):
+    m = mail("Lunch?", at(2), "<1@x>", folder="INBOX")
+    store.record([m])
+    store.mark_gone("work", "INBOX", at(1), [])
+    store.record([replace(m, folder="Later", flagged=True)])
+    [moved] = store.mail(at(1))
+    assert (moved.folder, moved.flagged) == ("Later", True)
+    assert store.mark_gone("work", "INBOX", at(1), []) == 0  # no longer INBOX's
+    store.mark_gone("work", "Later", at(1), [])
+    store.update_flags([replace(m, folder="Archive")])
+    assert [x.folder for x in store.mail(at(1))] == ["Archive"]
+
+
+def test_a_mail_still_in_its_folder_is_not_taken_by_a_copy_elsewhere(store):
+    m = mail("Lunch?", at(2), "<1@x>", folder="INBOX")
+    store.record([m, replace(m, folder="Later")])
+    assert [x.folder for x in store.mail(at(1))] == ["INBOX"]
+
+
+def test_a_version_5_db_has_no_mail_gone(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    with Store(db, cfg.rules) as s:
+        s.record([mail("Lunch?", at(1), "<1@x>", folder="INBOX")])
+    downgrade(db, 5)
+    with Store(db, cfg.rules) as s:
+        assert [m.message_id for m in s.mail(at(1))] == ["<1@x>"]
+        assert s.mark_gone("work", "INBOX", at(1), []) == 1

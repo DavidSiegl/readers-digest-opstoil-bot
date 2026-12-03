@@ -183,6 +183,9 @@ def sync(store: Store, cfg: Config, rescan: bool = False) -> int:
                     continue
                 new = store.record(r.mails, r.cursor)
                 store.update_flags(r.flags_only)
+                if r.complete_since is not None:
+                    store.mark_gone(r.account, r.folder, r.complete_since,
+                                    [m.message_id for m in r.mails + r.flags_only])
                 for why in r.skipped:
                     print(f"readers-digest: skipped {why}", file=sys.stderr)
                 how = f"backfill of {cfg.sync.backfill_days} days" if r.backfilled else "incremental"

@@ -402,6 +402,22 @@ def test_a_mail_folder_reads_the_flags_of_its_older_mail_since_a_day_before_flag
     assert r["Tickets"].flags_only == [] and r["INBOX"].cursor == Cursor("work", "INBOX", 7, 5)
 
 
+def test_a_mail_folder_is_complete_since_a_day_after_its_earliest_search(cfg):
+    def start(days_ago):
+        """Midnight UTC a day after the date `days_ago` days before TODAY."""
+        return datetime.combine(TODAY - timedelta(days=days_ago - 1), datetime.min.time(), UTC)
+
+    o = cfg.sync.overlap_days
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    reach = by_folder(run(FakeServer(), cfg, cursors, flags_since=TODAY - timedelta(days=o + 2)))
+    assert reach["INBOX"].complete_since == start(o + 3)  # the flags search, a day before flags_since
+    overlap = by_folder(run(FakeServer(), cfg, cursors))
+    assert overlap["INBOX"].complete_since == start(o)
+    backfill = by_folder(run(FakeServer(), cfg))
+    assert backfill["INBOX"].complete_since == start(cfg.sync.backfill_days)
+    assert reach["Tickets"].complete_since is overlap["Tickets"].complete_since is None
+
+
 def test_flags_since_within_the_overlap_adds_no_search(cfg):
     server = FakeServer()
     cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
