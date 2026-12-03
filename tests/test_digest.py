@@ -276,13 +276,14 @@ def test_a_snoozed_ticket_leaves_every_list_until_its_date_or_a_change_of_state(
     for t in store.tickets():
         store.snooze(t, at(10))
     d = collect(store, cfg, at(2), at(8))
-    assert (d.open_by_state, d.new, d.changed, d.stale, d.hidden, d.snoozed) == ([], [], [], [], 0, 3)
+    assert (d.open_by_state, d.new, d.changed, d.stale, d.hidden, len(d.snoozed)) == ([], [], [], [], 0, 3)
     assert "Unparsed subjects: 0 · 3 snoozed" in format_digest(d, UTC)
     store.record([mail("[OPS-1] old is now Waiting", at(8))])
     d = collect(store, cfg, at(2), at(9))
-    assert [(s, ids(ts)) for s, ts in d.open_by_state] == [("Waiting", ["OPS-1"])] and d.snoozed == 2
+    assert [(s, ids(ts)) for s, ts in d.open_by_state] == [("Waiting", ["OPS-1"])]
+    assert ids(t for t, _ in d.snoozed) == ["OPS-3", "OPS-2"]
     d = collect(store, cfg, at(2), at(10))
-    assert ids(d.new) == ["OPS-2"] and ids(d.changed) == ["OPS-3", "OPS-1"] and d.snoozed == 0
+    assert ids(d.new) == ["OPS-2"] and ids(d.changed) == ["OPS-3", "OPS-1"] and d.snoozed == []
     assert "snoozed" not in format_digest(d, UTC)
 
 
@@ -292,4 +293,4 @@ def test_a_snoozed_ticket_that_closed_is_listed_as_closed(store, cfg):
     store.snooze(t, None)
     store.record([mail("[OPS-1] a is now Closed", at(3))])
     d = collect(store, cfg, at(2), at(4))
-    assert ids(d.closed) == ["OPS-1"] and d.snoozed == 0
+    assert ids(d.closed) == ["OPS-1"] and d.snoozed == []

@@ -6,7 +6,7 @@ the window must show it as text, never as markup.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from typing import NamedTuple
 
 from readers_digest.digest import (
@@ -15,12 +15,13 @@ from readers_digest.digest import (
     age,
     clean,
     mail_group,
+    midnight,
     said,
     sender_name,
     stale_days_shown,
     stale_heading,
 )
-from readers_digest.store import LastRuns, Tag, Ticket
+from readers_digest.store import LastRuns, Snooze, Tag, Ticket
 from readers_digest.teams.chat import Unread, link, review_key
 
 TIME_FORMAT = "%d.%m. %H:%M"
@@ -52,6 +53,11 @@ class Row:
     # Names the row across reloads, so the window can keep it open: a Ticket.key, a Thread.key, a review key.
     key: str = ""
     warn: bool = False
+    # The open ticket the row shows, as TICKET for `readers-digest snooze` and `unsnooze` (snooze_args);
+    # None for any other row, a closed ticket's included, which offers neither.
+    ticket: str | None = None
+    # The ticket is snoozed: the row offers unsnooze rather than snooze.
+    snoozed: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,9 +171,27 @@ def _tickets(d: Digest, t) -> Page:
                      tuple(_open_row(x, d, new, changed, stale) for x in xs)) for state, xs in d.open_by_state]
     groups.append(Group(stale_heading(d.settings),
                         tuple(_open_row(x, d, new, changed, stale) for x in d.stale)))
+    groups.append(Group("Snoozed", tuple(_snoozed_row(x, s, t) for x, s in d.snoozed), folded=True))
     groups.append(Group(f"Closed since {t(d.since)}", tuple(_closed_row(x, d) for x in d.closed), folded=True))
     n_open = sum(len(xs) for _, xs in d.open_by_state)
     return Page("tickets", "Tickets", "view-list-symbolic", tuple(groups), n_open)
+
+
+def snooze_choices(now: datetime, tz: tzinfo | None = None) -> tuple[tuple[str, datetime | None], ...]:
+    """The snoozes a row offers besides a date of the reader's, as (label, until): None until is for good.
+
+    Until midnight in `tz` (None: the local zone) starting the day after
+    `now`'s, and the next Monday after it.
+    """
+    today = now.astimezone(tz).date()
+    return (("Until tomorrow", midnight(today + timedelta(days=1), tz)),
+            ("Until next Monday", midnight(today + timedelta(days=7 - today.weekday()), tz)),
+            ("For good", None))
+
+
+def snooze_args(ticket: str, until: datetime | None) -> list[str]:
+    """The readers-digest arguments that snooze Row.ticket `ticket` until `until`, None for good."""
+    return ["snooze", ticket, *(["--for-good"] if until is None else ["--until", until.isoformat()])]
 
 
 def _title(x: Ticket) -> str:
@@ -190,7 +214,19 @@ def _open_row(x: Ticket, d: Digest, new: set[str], changed: set[str], stale: set
         days = stale_days_shown(x, d.settings)
         badges.append(Badge(f"no mail for {age(d.now - x.last_seen)}" + (f", stale after {days}" if days else "")))
     sub = [clean(x.state or "") or "state unknown", _category(x), f"open {age(d.now - x.first_seen)}"]
-    return Row(_title(x), " · ".join(sub), tuple(badges), link=x.url, key=x.key, warn=x.reminders >= 2)
+    return Row(_title(x), " · ".join(sub), tuple(badges), link=x.url, key=x.key, warn=x.reminders >= 2,
+               ticket=_ticket_arg(x))
+
+
+def _snoozed_row(x: Ticket, s: Snooze, t) -> Row:
+    badge = Badge("for good" if s.until is None else f"until {t(s.until)}")
+    return Row(_title(x), f"{clean(x.state or '') or 'state unknown'} · {_category(x)}", (badge,), link=x.url,
+               key=x.key, ticket=_ticket_arg(x), snoozed=True)
+
+
+def _ticket_arg(x: Ticket) -> str:
+    # TRACKER:ID, which names one ticket even where two trackers share the id (cli._ticket_named).
+    return f"{x.tracker}:{x.id}"
 
 
 def _closed_row(x: Ticket, d: Digest) -> Row:
@@ -287,5 +323,5 @@ def _footer(d: Digest, t) -> str:
     if d.hidden:
         parts.append(f"{d.hidden} quiet ticket{'s' if d.hidden > 1 else ''} not shown")
     if d.snoozed:
-        parts.append(f"{d.snoozed} snoozed")
+        parts.append(f"{len(d.snoozed)} snoozed")
     return " · ".join(parts)

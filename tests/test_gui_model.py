@@ -1,7 +1,7 @@
 """gui.model: what the window shows of a digest. Pure, so no GTK is needed."""
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from conftest import mail_key, tag_thread
@@ -211,10 +211,42 @@ def test_code_stamp_of_a_zip_archive_changes_when_it_is_replaced(tmp_path):
     assert code_stamp(pyz) is None
 
 
-def test_snoozed_tickets_leave_the_tickets_page_and_the_footer_counts_them(store):
-    store.record([_mail("<1@x>", "[T-1] Disk full is Open", NOW - timedelta(hours=3))])
-    [t] = store.tickets()
-    store.snooze(t, None)
+def test_snoozed_tickets_are_listed_only_in_a_folded_snoozed_group_offering_unsnooze(store):
+    store.record([_mail("<1@x>", "[T-1] Disk full is Open", NOW - timedelta(hours=3)),
+                  _mail("<2@x>", "[T-2] Slow is Open", NOW - timedelta(hours=2))])
+    one, two = store.tickets()
+    store.snooze(one, None)
+    store.snooze(two, datetime(2026, 11, 27, tzinfo=UTC))
     v = _view(store)
-    assert all(not g.rows for g in _page(v, "tickets").groups)
-    assert v.footer.endswith(" · 1 snoozed")
+    groups = {g.title: g for g in _page(v, "tickets").groups}
+    snoozed = groups.pop("Snoozed")
+    assert snoozed.folded and all(not g.rows for g in groups.values())
+    assert [(r.key, r.ticket, r.snoozed, r.badges) for r in snoozed.rows] == [
+        ("ticket::T-1", ":T-1", True, (model.Badge("for good"),)),
+        ("ticket::T-2", ":T-2", True, (model.Badge("until 27.11. 00:00"),))]
+    assert v.footer.endswith(" · 2 snoozed")
+
+
+def test_open_rows_offer_snooze_and_closed_rows_do_not(store):
+    store.record([_mail("<1@x>", "[T-1] Disk full is Open", NOW - timedelta(hours=3)),
+                  _mail("<2@x>", "[T-2] Slow is Closed", NOW - timedelta(hours=2))])
+    rows = {r.key: r for g in _page(_view(store), "tickets").groups for r in g.rows}
+    assert (rows["ticket::T-1"].ticket, rows["ticket::T-1"].snoozed) == (":T-1", False)
+    assert rows["ticket::T-2"].ticket is None
+
+
+def test_snooze_choices_are_tomorrow_next_monday_and_for_good_at_local_midnight():
+    tz = timezone(timedelta(hours=1))
+    wednesday = datetime(2026, 11, 25, 23, 30, tzinfo=tz)
+    assert model.snooze_choices(wednesday, tz) == (
+        ("Until tomorrow", datetime(2026, 11, 26, tzinfo=tz)),
+        ("Until next Monday", datetime(2026, 11, 30, tzinfo=tz)),
+        ("For good", None))
+    monday = datetime(2026, 11, 30, 9, tzinfo=tz)
+    assert model.snooze_choices(monday, tz)[1] == ("Until next Monday", datetime(2026, 12, 7, tzinfo=tz))
+
+
+def test_snooze_args_name_the_ticket_and_the_date_or_for_good():
+    until = datetime(2026, 11, 26, tzinfo=timezone(timedelta(hours=1)))
+    assert model.snooze_args(":T-1", until) == ["snooze", ":T-1", "--until", "2026-11-26T00:00:00+01:00"]
+    assert model.snooze_args("hr:12", None) == ["snooze", "hr:12", "--for-good"]

@@ -7,11 +7,11 @@ passes `now` and `since`, so the same state always renders the same text.
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
 from email.utils import parseaddr
 
 from readers_digest.config import Config, DigestSettings
-from readers_digest.store import LastRuns, Mail, Source, Store, Tag, Ticket
+from readers_digest.store import LastRuns, Mail, Snooze, Source, Store, Tag, Ticket
 from readers_digest.teams.chat import Message, Unread, display_title, link, unread
 
 # The subjects of unparsed mail the footer lists, newest first.
@@ -108,9 +108,9 @@ class Digest:
     closed: list[Ticket]
     # How many open tickets are left out for having no mail within their category's window_days.
     hidden: int
-    # How many open tickets are left out of every list above because a snooze of theirs is in force
-    # (store.Snooze.holds); these are not counted in `hidden`.
-    snoozed: int
+    # Open tickets left out of every list above because their snooze is in
+    # force (store.Snooze.holds), each with it; oldest first. Not counted in `hidden`.
+    snoozed: list[tuple[Ticket, Snooze]]
     # (account, folder, the threads of its unmatched mail sent at or after
     # `since`, as threads() orders them), for every `mail` folder in config
     # order, empty ones included.
@@ -145,7 +145,9 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
     tickets = [t for t in store.tickets() if not focus_only or in_focus(t, s)]
     snoozes = store.snoozes()
     unclosed = [t for t in tickets if not s.is_closed(t.state)]
-    all_open = [t for t in unclosed if t.key not in snoozes or not snoozes[t.key].holds(t, now)]
+    snoozed = [(t, snoozes[t.key]) for t in unclosed if t.key in snoozes and snoozes[t.key].holds(t, now)]
+    snoozed_keys = {t.key for t, _ in snoozed}
+    all_open = [t for t in unclosed if t.key not in snoozed_keys]
     open_ = [t for t in all_open if now - t.last_seen <= timedelta(days=s.window_days.of(t.category))]
     closed = sorted((t for t in tickets if s.is_closed(t.state) and closed_at(t) >= since),
                     key=lambda t: (closed_at(t), t.id, t.tracker))
@@ -169,7 +171,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
                      key=lambda t: (t.last_seen, t.id, t.tracker)),
         closed=closed,
         hidden=len(all_open) - len(open_),
-        snoozed=len(unclosed) - len(all_open),
+        snoozed=snoozed,
         mail=[(a, f, [x for x in mail_threads if (x.latest.account, x.latest.folder) == (a, f)])
               for a, f in cfg.mailboxes()],
         tags=current_tags(store, mail_threads),
@@ -209,7 +211,7 @@ def _footer_line(d: Digest, t: Callable[[datetime], str]) -> str:
     footer = f"Last successful sync: {last_ok} · Unparsed subjects: {d.unparsed}"
     if d.teams_enabled and d.teams_runs.last_ok_at:
         footer += f" · Last Teams read: {t(d.teams_runs.last_ok_at)}"
-    return footer + (f" · {d.snoozed} snoozed" if d.snoozed else "")
+    return footer + (f" · {len(d.snoozed)} snoozed" if d.snoozed else "")
 
 
 def _hidden_line(d: Digest) -> str:
@@ -298,14 +300,17 @@ def previous_working_day(now: datetime, tz: tzinfo | None = None) -> datetime:
     """Midnight starting the working day before `now`'s, in `tz` (None: the local zone): the default `since`.
 
     Covers yesterday and today, and on a Monday reaches back to Friday.
-    Midnight takes the offset it has on that day, which differs from now's
-    across a change to or from summer time.
     """
     d = now.astimezone(tz).date() - timedelta(days=1)
     while d.weekday() >= 5:
         d -= timedelta(days=1)
-    midnight = datetime.combine(d, time(0))
-    return midnight.replace(tzinfo=tz) if tz is not None else midnight.astimezone()
+    return midnight(d, tz)
+
+
+def midnight(day: date, tz: tzinfo | None = None) -> datetime:
+    """The start of `day` in `tz` (None: the local zone), with the offset the zone has then, not today's."""
+    start = datetime.combine(day, time(0))
+    return start.replace(tzinfo=tz) if tz is not None else start.astimezone()
 
 
 def _banner(what: str, data_from: str, st: LastRuns, t: Callable[[datetime], str]) -> list[str]:

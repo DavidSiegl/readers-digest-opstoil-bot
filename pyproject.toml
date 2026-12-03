@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "readers-digest-opstoil-bot"
-version = "0.15.0"
+version = "0.16.0"
 description = "A daily digest of your open tickets, new mail and Teams chats, triaged by a language model of your choice, read without changing a thing"
 readme = "README.md"
 license = "MIT"
@@ -69,3 +69,10 @@ pytest_add_cli_args_test_selection = ["tests/"]
 [tool.pymarkdown]
 # Prose is not wrapped to a fixed width.
 plugins.md013.enabled = false
+
+[tool.coverage.run]
+# The window's GTK layer: no test can import it, since PyGObject, GTK 4 and
+# libadwaita come from the distribution, and neither CI nor the tests have
+# them. It stays thin: what it shows and what its buttons run are worked out
+# in gui/model.py, which the tests cover.
+omit = ["src/readers_digest/gui/window.py"]
