@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from email.utils import parseaddr
+from itertools import pairwise
 
 from readers_digest.config import Config, DigestSettings
 from readers_digest.store import LastRuns, Mail, Snooze, Source, Store, Tag, Ticket
@@ -112,6 +113,10 @@ class Digest:
     # of every list above because their snooze is in force
     # (store.Snooze.holds), each with it; oldest first.
     snoozed: list[tuple[Ticket, Snooze]]
+    # By Ticket.key, how often each ticket went from a closed state to an
+    # open one by a mail within its category's window_days of `now`; a
+    # ticket that did not has no entry.
+    reopened: dict[str, int]
     # (account, folder, the threads of its unmatched mail sent at or after
     # `since`, as threads() orders them), for every `mail` folder in config
     # order, empty ones included.
@@ -173,6 +178,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         closed=closed,
         hidden=len(unclosed) - len(in_window),
         snoozed=snoozed,
+        reopened=_reopenings(tickets, store.state_history(), s, now),
         mail=[(a, f, [x for x in mail_threads if (x.latest.account, x.latest.folder) == (a, f)])
               for a, f in cfg.mailboxes()],
         tags=current_tags(store, mail_threads),
@@ -185,6 +191,26 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         unparsed=unparsed,
         unparsed_subjects=subjects,
     )
+
+
+def reopened_text(x: Ticket, d: Digest) -> str | None:
+    """How often `x` reopened (Digest.reopened), as "reopened 2×"; None if it did not."""
+    n = d.reopened.get(x.key)
+    return f"reopened {n}×" if n else None
+
+
+def _reopenings(tickets: list[Ticket], history: dict[str, list[tuple[str, datetime]]], s: DigestSettings,
+                now: datetime) -> dict[str, int]:
+    # Closed is decided here, from the config, not when mail is stored (ARCHITECTURE.md, "Decisions at read time").
+    out = {}
+    for t in tickets:
+        cut = now - timedelta(days=s.window_days.of(t.category))
+        states = history.get(t.key, [])
+        n = sum(1 for (before, _), (after, at) in pairwise(states)
+                if at >= cut and s.is_closed(before) and not s.is_closed(after))
+        if n:
+            out[t.key] = n
+    return out
 
 
 def stale_heading(s: DigestSettings) -> str:
@@ -352,17 +378,27 @@ def _open_line(x: Ticket, d: Digest) -> str:
     parts = [_ticket(x), md(x.title or "") or "(no title)", _category(x), f"open {age(d.now - x.first_seen)}"]
     if x.reminders:
         parts.append(f"{'⚠ ' if x.reminders >= 2 else ''}{x.reminders} reminder{'s' if x.reminders > 1 else ''}")
-    return "- " + " · ".join(parts)
+    return "- " + " · ".join(parts + _reopened_part(x, d))
 
 
 def _short_line(x: Ticket, d: Digest) -> str:
-    return f"- {_ticket(x)} · {md(x.title or '') or '(no title)'} · {_category(x)} · " \
-           f"{md(x.state or '') or 'state unknown'}"
+    return _state_line(x, d, md(x.state or "") or "state unknown")
+
+
+def _state_line(x: Ticket, d: Digest, state: str) -> str:
+    # A ticket's line for the lists other than Open, `state` saying its state.
+    parts = [_ticket(x), md(x.title or "") or "(no title)", _category(x), state]
+    return "- " + " · ".join(parts + _reopened_part(x, d))
+
+
+def _reopened_part(x: Ticket, d: Digest) -> list[str]:
+    text = reopened_text(x, d)
+    return [text] if text else []
 
 
 def _changed_line(x: Ticket, d: Digest, t: Callable[[datetime], str]) -> str:
     assert x.state_at is not None, "Digest.changed holds only tickets with a state_at"
-    return f"{_short_line(x, d)} since {t(x.state_at)}"
+    return _state_line(x, d, f"{md(x.state or '') or 'state unknown'} since {t(x.state_at)}")
 
 
 def _mail_line(x: Thread, d: Digest, t: Callable[[datetime], str]) -> str:

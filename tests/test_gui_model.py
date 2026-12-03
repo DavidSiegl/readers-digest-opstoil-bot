@@ -235,6 +235,14 @@ def test_a_snoozed_rows_date_names_its_year_when_it_is_not_this_years(store):
     assert snoozed.rows[0].badges == (model.Badge("until 15.01.2027"),)
 
 
+def test_a_reopened_tickets_row_has_a_badge_saying_how_often(store):
+    store.record([_mail("<1@x>", "[T-1] CPU is Open", NOW - timedelta(hours=4)),
+                  _mail("<2@x>", "[T-1] CPU is Resolved", NOW - timedelta(hours=3)),
+                  _mail("<3@x>", "[T-1] CPU is Open", NOW - timedelta(hours=2))])
+    rows = {r.key: r for g in _page(_view(store), "tickets").groups for r in g.rows}
+    assert model.Badge("reopened 1×") in rows["ticket::T-1"].badges
+
+
 def test_open_rows_offer_snooze_and_closed_rows_do_not(store):
     store.record([_mail("<1@x>", "[T-1] Disk full is Open", NOW - timedelta(hours=3)),
                   _mail("<2@x>", "[T-2] Slow is Closed", NOW - timedelta(hours=2))])

@@ -106,6 +106,13 @@ def test_a_repeated_state_keeps_when_it_was_entered(store):
     assert store.tickets()[0].state_at == at(1)
 
 
+def test_state_history_lists_every_state_a_tickets_mail_named_oldest_first(store):
+    store.record([mail("[OPS-1] x is now Resolved", at(2)), mail("[OPS-1] x is now Open", at(1)),
+                  mail("Reminder: OPS-1", at(3)), mail("[OPS-1] x is now Resolved", at(4)),
+                  mail("[OPS-2] y", at(1))])
+    assert store.state_history() == {"ticket::OPS-1": [("Open", at(1)), ("Resolved", at(2)), ("Resolved", at(4))]}
+
+
 def test_a_state_spelled_in_another_case_keeps_when_it_was_entered_and_takes_the_new_spelling(store):
     store.record([mail("[OPS-1] x is now In Progress", at(1)), mail("Reminder: OPS-1", at(2)),
                   mail("[OPS-1] x is now in progress", at(3))])

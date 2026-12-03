@@ -16,6 +16,7 @@ from readers_digest.digest import (
     clean,
     mail_group,
     midnight,
+    reopened_text,
     said,
     sender_name,
     stale_days_shown,
@@ -176,7 +177,7 @@ def _tickets(d: Digest, t, day) -> Page:
                      tuple(_open_row(x, d, new, changed, stale) for x in xs)) for state, xs in d.open_by_state]
     groups.append(Group(stale_heading(d.settings),
                         tuple(_open_row(x, d, new, changed, stale) for x in d.stale)))
-    groups.append(Group("Snoozed", tuple(_snoozed_row(x, s, day) for x, s in d.snoozed), folded=True))
+    groups.append(Group("Snoozed", tuple(_snoozed_row(x, s, d, day) for x, s in d.snoozed), folded=True))
     groups.append(Group(f"Closed since {t(d.since)}", tuple(_closed_row(x, d) for x in d.closed), folded=True))
     n_open = sum(len(xs) for _, xs in d.open_by_state)
     return Page("tickets", "Tickets", "view-list-symbolic", tuple(groups), n_open)
@@ -236,14 +237,16 @@ def _open_row(x: Ticket, d: Digest, new: set[str], changed: set[str], stale: set
     if x.key in stale:
         days = stale_days_shown(x, d.settings)
         badges.append(Badge(f"no mail for {age(d.now - x.last_seen)}" + (f", stale after {days}" if days else "")))
+    badges += _reopened_badges(x, d)
     sub = [clean(x.state or "") or "state unknown", _category(x), f"open {age(d.now - x.first_seen)}"]
     return Row(_title(x), " · ".join(sub), tuple(badges), link=x.url, key=x.key, warn=x.reminders >= 2,
                ticket=_ticket_arg(x))
 
 
-def _snoozed_row(x: Ticket, s: Snooze, day) -> Row:
+def _snoozed_row(x: Ticket, s: Snooze, d: Digest, day) -> Row:
     badge = Badge("for good" if s.until is None else f"until {day(s.until)}")
-    return Row(_title(x), f"{clean(x.state or '') or 'state unknown'} · {_category(x)}", (badge,), link=x.url,
+    return Row(_title(x), f"{clean(x.state or '') or 'state unknown'} · {_category(x)}",
+               (badge, *_reopened_badges(x, d)), link=x.url,
                key=x.key, ticket=_ticket_arg(x), snoozed=True)
 
 
@@ -253,7 +256,12 @@ def _ticket_arg(x: Ticket) -> str:
 
 
 def _closed_row(x: Ticket, d: Digest) -> Row:
-    return Row(_title(x), f"{clean(x.state or '')} · {_category(x)}", link=x.url, key=x.key)
+    return Row(_title(x), f"{clean(x.state or '')} · {_category(x)}", _reopened_badges(x, d), link=x.url, key=x.key)
+
+
+def _reopened_badges(x: Ticket, d: Digest) -> tuple[Badge, ...]:
+    text = reopened_text(x, d)
+    return (Badge(text),) if text else ()
 
 
 def _mail(d: Digest, t) -> Page:

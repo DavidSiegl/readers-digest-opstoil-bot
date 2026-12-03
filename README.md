@@ -48,7 +48,7 @@ before you choose where it goes (see [Review](#review)).
 ### Open (3)
 
 - [OPS-1301](<https://jira.example.com/browse/OPS-1301>) · Backup job slow on db02 · OPS · open 9d
-- [OPS-1290](<https://jira.example.com/browse/OPS-1290>) · Rotate TLS certificates · OPS · open 6d
+- [OPS-1290](<https://jira.example.com/browse/OPS-1290>) · Rotate TLS certificates · OPS · open 6d · reopened 1×
 - [OPS-1312](<https://jira.example.com/browse/OPS-1312>) · Disk full on db01 · OPS · open 3h
 
 ### In Progress (1)
@@ -59,7 +59,7 @@ before you choose where it goes (see [Review](#review)).
 ...
 ## Changed since 2026-11-26 00:00 (1)
 
-- [OPS-1290](<https://jira.example.com/browse/OPS-1290>) · Rotate TLS certificates · OPS · Open since 2026-11-26 14:10
+- [OPS-1290](<https://jira.example.com/browse/OPS-1290>) · Rotate TLS certificates · OPS · Open since 2026-11-26 14:10 · reopened 1×
 
 ## Stale: no mail for 5 days or more (2)
 ...

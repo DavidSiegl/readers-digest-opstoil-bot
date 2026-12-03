@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import NamedTuple, Self
+from typing import NamedTuple, Self, overload
 
 from readers_digest.rules import Kind, Match, Rules
 from readers_digest.teams.chat import Conversation, Message
@@ -604,6 +604,22 @@ class Store:
             for r in self.con.execute("SELECT * FROM ticket ORDER BY first_seen, id, tracker")
         ]
 
+    def state_history(self) -> dict[str, list[tuple[str, datetime]]]:
+        """The states each ticket's mail named, by Ticket.key, as (state, when the mail was sent), oldest first.
+
+        Every mail that names a state is listed, one that repeats the state
+        before it included; a reminder names none. A ticket none of whose
+        mail named a state has no entry.
+        """
+        out: dict[str, list[tuple[str, datetime]]] = {}
+        rows = self.con.execute(
+            "SELECT tracker, ticket_id, state, sent_at FROM message"
+            " WHERE ticket_id IS NOT NULL AND state IS NOT NULL AND kind != ?"
+            " ORDER BY sent_at, message_id", (Kind.REMINDER.value,))
+        for r in rows:
+            out.setdefault(f"ticket:{r['tracker']}:{r['ticket_id']}", []).append((r["state"], _dt(r["sent_at"])))
+        return out
+
     def snoozes(self) -> dict[str, Snooze]:
         """Every snooze stored, in force or not (Snooze.holds decides), by its ticket's Ticket.key."""
         return {f"ticket:{r['tracker']}:{r['id']}": Snooze(_dt(r["until"]), _dt(r["state_at"]))
@@ -912,5 +928,11 @@ def _opt_utc(at: datetime | None) -> str | None:
     return None if at is None else _utc(at)
 
 
+@overload
+def _dt(s: str) -> datetime: ...
+@overload
+def _dt(s: None) -> None: ...
+@overload
+def _dt(s: str | None) -> datetime | None: ...
 def _dt(s: str | None) -> datetime | None:
     return None if s is None else datetime.fromisoformat(s)
