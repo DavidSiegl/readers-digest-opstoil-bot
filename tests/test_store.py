@@ -26,6 +26,17 @@ def test_two_replies_to_one_mail_share_its_thread_id_and_it_is_stored(store):
     assert [r[0] for r in rows] == ["<1@x>"] * 4
 
 
+def test_record_keeps_the_flags_a_stored_mail_has_now(store):
+    m = mail("Lunch?", at(1), "<1@x>", folder="INBOX")
+    store.record([replace(m, flagged=True)])
+    assert [(x.answered, x.flagged) for x in store.mail(at(1))] == [(False, True)]
+    assert store.record([replace(m, answered=True)]) == 0
+    assert [(x.answered, x.flagged) for x in store.mail(at(1))] == [(True, False)]
+    # A copy in another folder has flags of its own, which are not this mail's.
+    store.record([replace(m, folder="Archive")])
+    assert [(x.answered, x.flagged) for x in store.mail(at(1))] == [(True, False)]
+
+
 def test_record_dedups_by_message_id_and_moves_the_cursor(store):
     m = mail("[OPS-1] Disk full", at(1))
     assert store.record([m], Cursor("work", "Tickets", 7, 42)) == 1
@@ -158,7 +169,7 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The message columns each schema version added, newest first.
-ADDED_COLUMNS = {4: ("in_reply_to", "refs", "thread_id"), 3: ("head",)}
+ADDED_COLUMNS = {5: ("answered", "flagged"), 4: ("in_reply_to", "refs", "thread_id"), 3: ("head",)}
 
 
 def downgrade(db, version: int) -> None:
@@ -171,6 +182,18 @@ def downgrade(db, version: int) -> None:
     con.execute(f"PRAGMA user_version = {version}")
     con.commit()
     con.close()
+
+
+def test_a_version_4_db_gains_flags(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    m = mail("Lunch?", at(1), "<1@x>", folder="INBOX")
+    with Store(db, cfg.rules) as s:
+        s.record([replace(m, answered=True)])
+    downgrade(db, 4)
+    with Store(db, cfg.rules) as s:
+        assert [(x.answered, x.flagged) for x in s.mail(at(1))] == [(False, False)]
+        s.record([replace(m, answered=True)])
+        assert [(x.answered, x.flagged) for x in s.mail(at(1))] == [(True, False)]
 
 
 def test_a_version_3_db_makes_each_stored_mail_its_own_thread(tmp_path, cfg):

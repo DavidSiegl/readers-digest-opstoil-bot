@@ -120,17 +120,21 @@ def closed_at(t: Ticket) -> datetime:
     return t.state_at or t.last_seen
 
 
-def mail_group(tag: Tag | None) -> int:
-    """Where a mail is listed: 0 for the reader to act on; 1 the rest, unreviewed included; 2 FYI and noise.
+def mail_group(m: Mail, tag: Tag | None) -> int:
+    """Where mail `m`, reviewed as `tag` (None: not yet), is listed.
 
+    0 for the reader to act on: flagged mail, and mail tagged for them that
+    they have not answered; 1 the rest, unreviewed included; 2 FYI and noise.
     Group 2 is listed like the others, never only counted: the tag comes from
     a model reading text other people wrote, so a mail could ask to be tagged
     noise, and must not vanish from the digest by doing so.
     """
+    if m.flagged:
+        return 0
     if tag is None:
         return 1
     if tag.act == "me":
-        return 0
+        return 1 if m.answered else 0
     return 2 if tag.act == "nobody" and tag.kind in ("fyi", "noise") else 1
 
 
@@ -159,7 +163,7 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
     _section(out, f"Closed since {t(d.since)}", [_short_line(x, d) for x in d.closed])
 
     for account, folder, mails in d.mail:
-        groups = [[m for m in mails if mail_group(d.tags.get(m.message_id)) == g] for g in range(3)]
+        groups = [[m for m in mails if mail_group(m, d.tags.get(m.message_id)) == g] for g in range(3)]
         lines = [_mail_line(m, d, t) for m in groups[0] + groups[1]]
         if groups[2]:
             lines += [""] if lines else []

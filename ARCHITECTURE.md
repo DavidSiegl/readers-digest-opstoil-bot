@@ -61,7 +61,7 @@ not stored. Changing `[digest]` takes effect on the next `show`.
 |---|---|
 | `config.py` | The TOML schema: defaults, validation (an unknown key is an error), and the dataclasses. |
 | `rules.py` | Matching a subject, sender and body start against the rules, giving a `Match`. |
-| `imap.py` | One read-only IMAP session per account: cursors (UIDVALIDITY + last UID), backfill and overlap, the text of `mail` folders' mail and the start of `tickets` folders'. |
+| `imap.py` | One read-only IMAP session per account: cursors (UIDVALIDITY + last UID), backfill and overlap, flags, the text of `mail` folders' mail and the start of `tickets` folders'. |
 | `store.py` | The SQLite schema, recording mail and chats, folding tickets, cursors, run status per source, tags, announcements, prune. |
 | `text.py` | HTML mail and chat messages as plain text. |
 | `teams/commands.py` | The Teams side of `sync`, and `teams-login` and `teams-probe`; imports `teams/web.py` only when one runs. |

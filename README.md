@@ -248,7 +248,10 @@ tags every entry exactly once; an answer that does not is asked for again
 once, then refused. Each entry gets who has to act (`me`, `team`,
 `nobody`), what it is (`request`, `question`, `alert`, `fyi`, `noise`), a
 summary, and, for mail to you, a reply draft. The digest and the window
-group mail by these tags. Entries go to the command in batches; when it
+group mail by these tags, and by the flags your mail client sets: mail you
+have answered there is no longer listed as for you, and mail you flagged
+is, whatever its tag; the window marks both. Each sync reads the flags of
+the mail since the previous working day again. Entries go to the command in batches; when it
 fails part way, `review.md` holds the batches it answered, `review` exits
 1, and the rest wait for the next run.
 

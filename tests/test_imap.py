@@ -74,12 +74,15 @@ class FakeServer:
     """A scripted IMAP server that speaks just enough of the protocol for imaplib.
 
     mailboxes: {folder: {uid: (internal date, raw message)}}; both of CONFIG's
-    folders exist, empty, unless given. `commands` logs every command sent,
-    without its tag and with LOGIN's password left out.
+    folders exist, empty, unless given. flags: {(folder, uid): the message's
+    flags, as FETCH FLAGS lists them}; a message not in it has none.
+    `commands` logs every command sent, without its tag and with LOGIN's
+    password left out.
     """
 
-    def __init__(self, mailboxes=None, uidvalidity=7):
+    def __init__(self, mailboxes=None, uidvalidity=7, flags=None):
         self.mailboxes = {"Tickets": {}, "INBOX": {}, **(mailboxes or {})}
+        self.flags = flags or {}
         self.uidvalidity = uidvalidity
         self.folder = None
         self.commands = []
@@ -150,7 +153,8 @@ class FakeServer:
             if items == imap.HEADER_ITEMS:
                 fields = re.search(r"HEADER\.FIELDS \(([^)]*)\)", items)[1]
                 body = header_fields(raw, set(fields.split()))
-                attrs = f"RFC822.SIZE {len(raw)} BODY[HEADER.FIELDS ({fields})]"
+                flags = self.flags.get((self.folder, uid), "")
+                attrs = f"FLAGS ({flags}) RFC822.SIZE {len(raw)} BODY[HEADER.FIELDS ({fields})]"
             elif items == imap.BODY_ITEMS:
                 body, attrs = raw, "BODY[]"
             else:
@@ -185,14 +189,16 @@ class FakeIMAP(imaplib.IMAP4):
         pass
 
 
-def run(server, cfg, cursors=None, password=PASSWORD, **sync):
+def run(server, cfg, cursors=None, password=PASSWORD, flags_since=TODAY, **sync):
     """fetch CONFIG's account from `server`, with SyncSettings overridden by `sync`.
+
+    `flags_since` defaults to today, so that mail folders re-read only the overlap.
 
     Afterwards, however fetch ended, checks that only READ_ONLY commands
     were sent, no FETCH asked for a non-PEEK body, and LOGOUT came last.
     """
     try:
-        return fetch(cfg.accounts[0], password, cursors or {}, TODAY, replace(cfg.sync, **sync),
+        return fetch(cfg.accounts[0], password, cursors or {}, TODAY, flags_since, replace(cfg.sync, **sync),
                      connect=lambda a, t: FakeIMAP(server))
     finally:
         for cmd in server.commands:
@@ -353,6 +359,24 @@ def test_a_message_id_with_a_comment_is_the_id_its_replies_name(cfg):
     assert bare.message_id == "bare@x.example"
 
 
+def test_answered_and_flagged_are_read_from_the_flags(cfg):
+    server = FakeServer({"INBOX": {1: msg(1, mid="<1@x>"), 2: msg(1, mid="<2@x>"), 3: msg(1, mid="<3@x>")}},
+                        flags={("INBOX", 1): "\\Seen \\Answered", ("INBOX", 2): "\\FLAGGED"})
+    mails = by_folder(run(server, cfg))["INBOX"].mails
+    assert [(m.answered, m.flagged) for m in mails] == [(True, False), (False, True), (False, False)]
+
+
+def test_a_mail_folder_reads_again_since_flags_since_when_that_reaches_further_than_the_overlap(cfg):
+    server = FakeServer()
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    run(server, cfg, cursors, flags_since=TODAY - timedelta(days=cfg.sync.overlap_days + 2))
+    assert [c for c in searches(server) if "SINCE" in c] == [f"UID SEARCH SINCE {imap_date(cfg.sync.overlap_days)}",
+                                                             f"UID SEARCH SINCE {imap_date(cfg.sync.overlap_days + 2)}"]
+    server = FakeServer()
+    run(server, cfg, cursors, flags_since=TODAY)
+    assert [c for c in searches(server) if "SINCE" in c] == [f"UID SEARCH SINCE {imap_date(cfg.sync.overlap_days)}"] * 2
+
+
 def test_a_mail_without_message_id_gets_a_stable_synthetic_one(cfg):
     entry = msg(1, mid=None)
     [first] = by_folder(run(FakeServer({"Tickets": {1: entry}}), cfg))["Tickets"].mails
@@ -465,7 +489,7 @@ def test_a_non_ascii_folder_is_examined_by_its_encoded_name(cfg):
     from readers_digest.config import Folder, Role
     server = FakeServer({"Entw&APw-rfe": {}})
     account = replace(cfg.accounts[0], folders=(Folder("Entwürfe", Role.MAIL),))
-    fetch(account, PASSWORD, {}, TODAY, cfg.sync, connect=lambda a, t: FakeIMAP(server))
+    fetch(account, PASSWORD, {}, TODAY, TODAY, cfg.sync, connect=lambda a, t: FakeIMAP(server))
     assert 'EXAMINE "Entw&APw-rfe"' in server.commands
 
 
@@ -473,7 +497,7 @@ def test_a_non_ascii_user_is_refused_before_login(cfg):
     server = FakeServer()
     account = replace(cfg.accounts[0], user="jürgen@example.com")
     with pytest.raises(SourceError, match="not ASCII"):
-        fetch(account, PASSWORD, {}, TODAY, cfg.sync, connect=lambda a, t: FakeIMAP(server))
+        fetch(account, PASSWORD, {}, TODAY, TODAY, cfg.sync, connect=lambda a, t: FakeIMAP(server))
     assert not any(verb(c) == "LOGIN" for c in server.commands)
 
 

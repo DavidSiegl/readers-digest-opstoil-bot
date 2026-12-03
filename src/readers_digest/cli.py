@@ -166,7 +166,8 @@ def sync(store: Store, cfg: Config, rescan: bool = False) -> int:
             try:
                 password = imap.read_password(a.password_command)
                 results = imap.fetch(a, password, {f.name: None if rescan else store.cursor(a.name, f.name)
-                                                   for f in a.folders}, date.today(), cfg.sync)
+                                                   for f in a.folders}, date.today(),
+                                     previous_working_day(now).date(), cfg.sync)
             except SourceError as e:
                 failures.append(f"{a.name}: {e}")
                 continue

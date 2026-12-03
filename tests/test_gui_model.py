@@ -1,5 +1,6 @@
 """gui.model: what the window shows of a digest. Pure, so no GTK is needed."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -83,6 +84,26 @@ def test_mail_page_splits_by_tag_and_folds_noise(store):
     assert by_title["work/INBOX · FYI / noise"].folded
     assert p.count == 1
     assert "mail <a@x>" in v.actions
+
+
+def test_mail_answered_in_another_client_drops_from_for_you_after_the_next_sync(store):
+    asked = _mail("<a@x>", "Please review", NOW - timedelta(hours=3), "INBOX", "can you look?")
+    fyi = _mail("<b@x>", "Newsletter", NOW - timedelta(hours=2), "INBOX", "news")
+    store.record([asked, fyi])
+    store.record_tags([Tag("<a@x>", "me", "request", "", None), Tag("<b@x>", "nobody", "noise", "", None)], NOW)
+    assert [r.key for r in _groups(store)["work/INBOX · for you"].rows] == ["<a@x>"]
+    # The next sync reads both again: the reader has answered one and flagged the other.
+    store.record([replace(asked, answered=True), replace(fyi, flagged=True)])
+    groups = _groups(store)
+    [flagged] = groups["work/INBOX · for you"].rows
+    [answered] = groups["work/INBOX"].rows
+    assert flagged.key == "<b@x>" and model.Badge("flagged", warn=True) in flagged.badges
+    assert answered.key == "<a@x>" and model.Badge("answered") in answered.badges
+    assert _page(_view(store), "mail").count == 1
+
+
+def _groups(store) -> dict:
+    return {g.title: g for g in _page(_view(store), "mail").groups}
 
 
 def test_empty_mail_folder_still_listed(store):

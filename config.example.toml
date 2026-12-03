@@ -113,7 +113,8 @@ url = "https://helpdesk.example.com/requests/{ticket}"
 # ---------------------------------------------------------------------------
 [sync]
 # backfill_days = 30      # days a folder's first sync reads
-# overlap_days = 2        # days every sync re-reads, in case the server renumbered
+# overlap_days = 2        # days every sync re-reads, in case the server renumbered;
+                          # mail folders also since the previous working day, for flags
 # retention_days = 7      # days a mail's or chat message's text is kept
 # max_body_bytes = 5000000
 # max_body_chars = 100000
