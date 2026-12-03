@@ -520,7 +520,7 @@ def test_folder_names_go_out_in_modified_utf7():
 def test_modified_utf7_names_decode_back():
     assert imap.unquote_utf7("~peter/mail/&U,BTFw-/&ZeVnLIqe-") == "~peter/mail/台北/日本語"
     assert imap.unquote_utf7("&AMk-l&AOk-ments envoy&AOk-s &- co") == "Éléments envoyés & co"
-    assert imap.unquote_utf7("&Zm9v!-") == "&Zm9v!-"  # not a shift: left as it is
+    assert imap.unquote_utf7("a&Zg-b") == "a&Zg-b"  # one byte, not UTF-16: left as it is
 
 
 # --- survey (EXAMINE and LIST) -----------------------------------------------
