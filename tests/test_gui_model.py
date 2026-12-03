@@ -235,12 +235,17 @@ def test_a_snoozed_rows_date_names_its_year_when_it_is_not_this_years(store):
     assert snoozed.rows[0].badges == (model.Badge("until 15.01.2027"),)
 
 
-def test_a_reopened_tickets_row_has_a_badge_saying_how_often(store):
-    store.record([_mail("<1@x>", "[T-1] CPU is Open", NOW - timedelta(hours=4)),
-                  _mail("<2@x>", "[T-1] CPU is Resolved", NOW - timedelta(hours=3)),
-                  _mail("<3@x>", "[T-1] CPU is Open", NOW - timedelta(hours=2))])
-    rows = {r.key: r for g in _page(_view(store), "tickets").groups for r in g.rows}
-    assert model.Badge("reopened 1×") in rows["ticket::T-1"].badges
+def test_a_reopened_tickets_row_has_a_badge_saying_how_often_open_snoozed_or_closed(store):
+    for n, last in ((1, "Open"), (2, "Open"), (3, "Closed")):
+        store.record([_mail(f"<{n}a@x>", f"[T-{n}] CPU is Open", NOW - timedelta(hours=4)),
+                      _mail(f"<{n}b@x>", f"[T-{n}] CPU is Resolved", NOW - timedelta(hours=3)),
+                      _mail(f"<{n}c@x>", f"[T-{n}] CPU is Open", NOW - timedelta(hours=2)),
+                      _mail(f"<{n}d@x>", f"[T-{n}] CPU is {last}", NOW - timedelta(hours=1))])
+    store.snooze(store.tickets()[1], None)
+    groups = {g.title: g for g in _page(_view(store), "tickets").groups}
+    rows = {r.key: r for g in groups.values() for r in g.rows}
+    assert [r.key for r in groups["Snoozed"].rows] == ["ticket::T-2"]
+    assert all(model.Badge("reopened 1×") in rows[f"ticket::T-{n}"].badges for n in (1, 2, 3))
 
 
 def test_open_rows_offer_snooze_and_closed_rows_do_not(store):

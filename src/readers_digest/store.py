@@ -266,8 +266,13 @@ class Ticket:
     @property
     def key(self) -> str:
         """Names the ticket among every ticket and every other kind of entry, as the notifier and the window key it."""
-        # _TICKET_KEYS spells it the same in SQL, and Store.snoozes in its keys.
-        return f"ticket:{self.tracker}:{self.id}"
+        return _ticket_key(self.tracker, self.id)
+
+
+def _ticket_key(tracker: str, id: str) -> str:
+    """The Ticket.key of the ticket `id` of `tracker`, for a stored row that is not yet a Ticket."""
+    # _TICKET_KEYS spells it the same in SQL.
+    return f"ticket:{tracker}:{id}"
 
 
 @dataclass(frozen=True)
@@ -617,12 +622,12 @@ class Store:
             " WHERE ticket_id IS NOT NULL AND state IS NOT NULL AND kind != ?"
             " ORDER BY sent_at, message_id", (Kind.REMINDER.value,))
         for r in rows:
-            out.setdefault(f"ticket:{r['tracker']}:{r['ticket_id']}", []).append((r["state"], _dt(r["sent_at"])))
+            out.setdefault(_ticket_key(r["tracker"], r["ticket_id"]), []).append((r["state"], _dt(r["sent_at"])))
         return out
 
     def snoozes(self) -> dict[str, Snooze]:
         """Every snooze stored, in force or not (Snooze.holds decides), by its ticket's Ticket.key."""
-        return {f"ticket:{r['tracker']}:{r['id']}": Snooze(_dt(r["until"]), _dt(r["state_at"]))
+        return {_ticket_key(r["tracker"], r["id"]): Snooze(_dt(r["until"]), _dt(r["state_at"]))
                 for r in self.con.execute("SELECT * FROM snooze")}
 
     def snooze(self, t: Ticket, until: datetime | None) -> None:

@@ -127,8 +127,8 @@ url = "https://helpdesk.example.com/requests/{ticket}"
 # Only tickets whose category this finds (or whose category is unknown) are
 # shown, unless `show --all`. Leave it out to show every ticket.
 focus = '^(OPS|Helpdesk)$'
-# A mail moving a ticket from one of these states to another reopens it: its
-# line says "reopened 2×" while such mail is within window_days.
+# A mail moving a ticket from one of these states to one not listed reopens
+# it: its line says "reopened 2×" while such mail is within window_days.
 # closed_states = ["closed", "done", "resolved"]
 # The order of the open states' groups; others follow by name.
 state_order = ["Open", "In Progress", "Waiting for customer"]

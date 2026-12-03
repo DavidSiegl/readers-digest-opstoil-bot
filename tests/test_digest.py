@@ -283,6 +283,17 @@ def test_a_ticket_that_went_from_closed_to_open_shows_how_often(store, cfg):
     assert any(line.endswith(" · OPS · Open since 2026-11-05 10:00 · reopened 2×") for line in reopened)
 
 
+def test_stale_and_closed_lines_say_how_often_the_ticket_reopened(store, cfg):
+    for n, last in ((1, "Open"), (2, "Closed")):
+        store.record([mail(f"[OPS-{n}] cpu is now Closed", at(1)), mail(f"[OPS-{n}] cpu is now Open", at(2)),
+                      mail(f"[OPS-{n}] cpu is now {last}", at(3))])
+    text = format_digest(collect(store, cfg, at(3), at(9)), UTC)
+    stale = text.split("## Stale")[1].split("##")[0]
+    closed = text.split("## Closed since")[1].split("##")[0]
+    assert "OPS-1" in stale and " · Open · reopened 1× · last mail 6d ago" in stale
+    assert "OPS-2" in closed and " · Closed · reopened 1×" in closed
+
+
 def test_a_reopening_older_than_the_window_is_not_counted(store, cfg):
     store.record([mail("[OPS-1] cpu is now Open", at(1)), mail("[OPS-1] cpu is now Closed", at(2)),
                   mail("[OPS-1] cpu is now Open", at(3)), mail("[OPS-1] cpu is now Closed", at(20)),
