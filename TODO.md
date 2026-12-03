@@ -78,3 +78,19 @@ Features a fuller version could have; none is started.
   and four nits (review 04 F3-F6: the header's fallbacks and lost compare
   link, two unchecked writes). Template code: closed by agent-estate's
   `.scratch/template-ci/issues/03` and a `copier update`.
+- **A chain of replies without References splits.** `Mail.thread_id` is
+  the first of References, else In-Reply-To: a reply that sets
+  In-Reply-To alone takes its parent's id, not its thread's root, so
+  `<3>` answering `<2>`, which answered `<1>`, makes a thread of its own
+  (review 09). RFC 5322 asks for References, so few mailers omit it.
+  Closed by taking the stored parent's thread id when References is
+  empty; mail/04, which groups by thread, is where it would show.
+- **Unusual Message-IDs split a thread or store a mail twice.** A
+  Message-ID without angle brackets (`abc@x`) is kept as it is, while its
+  replies' References and In-Reply-To are read only as `<…>`, so it stays
+  apart from its replies. And since 0.8.0 a Message-ID with text around
+  its brackets is stored as the bare `<id>`: such a mail stored earlier is
+  stored again if a sync reads it again, and a ticket mail then enters
+  its ticket's history twice (review 09). Both forms break RFC 5322 and
+  are rare. Closed by comparing thread ids without brackets, and by
+  rewriting the stored ids of such mail in a schema upgrade.

@@ -11,6 +11,21 @@ from readers_digest.store import SCHEMA_VERSION, Cursor, Source, Store, Tag
 from readers_digest.teams.chat import Conversation, Message
 
 
+def test_two_replies_to_one_mail_share_its_thread_id_and_it_is_stored(store):
+    first = mail("Lunch?", at(1), "<1@x>", folder="INBOX")
+    reply = replace(mail("Re: Lunch?", at(2), "<2@x>", folder="INBOX"), in_reply_to="<1@x>", references=("<1@x>",))
+    # A mailer that sets In-Reply-To alone, and one whose References start further up the thread.
+    other = replace(mail("Re: Lunch?", at(3), "<3@x>", folder="INBOX"), in_reply_to="<1@x>")
+    deeper = replace(mail("Re: Re: Lunch?", at(4), "<4@x>", folder="INBOX"), in_reply_to="<2@x>",
+                     references=("<1@x>", "<2@x>"))
+    store.record([first, reply, other, deeper])
+    assert {m.message_id: m.thread_id for m in store.mail(at(1))} == {
+        "<1@x>": "<1@x>", "<2@x>": "<1@x>", "<3@x>": "<1@x>", "<4@x>": "<1@x>"}
+    assert [m.references for m in store.mail(at(4))] == [("<1@x>", "<2@x>")]
+    rows = store.con.execute("SELECT thread_id FROM message ORDER BY message_id")
+    assert [r[0] for r in rows] == ["<1@x>"] * 4
+
+
 def test_record_dedups_by_message_id_and_moves_the_cursor(store):
     m = mail("[OPS-1] Disk full", at(1))
     assert store.record([m], Cursor("work", "Tickets", 7, 42)) == 1
@@ -142,15 +157,58 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
         assert [tuple(r) for r in s.con.execute("SELECT role, head FROM message")] == [("mail", None)]
 
 
+# The message columns each schema version added, newest first.
+ADDED_COLUMNS = {4: ("in_reply_to", "refs", "thread_id"), 3: ("head",)}
+
+
+def downgrade(db, version: int) -> None:
+    """Make the db at `db`, of SCHEMA_VERSION, one of `version` (at least 2) holding the same mail."""
+    con = sqlite3.connect(db)
+    for v, columns in ADDED_COLUMNS.items():
+        if v > version:
+            for c in columns:
+                con.execute(f"ALTER TABLE message DROP COLUMN {c}")
+    con.execute(f"PRAGMA user_version = {version}")
+    con.commit()
+    con.close()
+
+
+def test_a_version_3_db_makes_each_stored_mail_its_own_thread(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    with Store(db, cfg.rules) as s:
+        s.record([mail("Lunch?", at(1), "<1@x>", folder="INBOX")])
+    downgrade(db, 3)
+    with Store(db, cfg.rules) as s:
+        [m] = s.mail(at(1))
+        assert (m.in_reply_to, m.references, m.thread_id) == (None, (), "<1@x>")
+        assert [tuple(r) for r in s.con.execute("SELECT thread_id FROM message")] == [("<1@x>",)]
+        s.record([replace(mail("Re: Lunch?", at(2), "<2@x>", folder="INBOX"), in_reply_to="<1@x>")])
+        assert {m.thread_id for m in s.mail(at(1))} == {"<1@x>"}
+
+
+def test_record_gives_a_mail_stored_before_version_4_the_thread_headers_it_lacks(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    root = mail("Lunch?", at(1), "<1@x>", folder="INBOX")
+    reply = replace(mail("Re: Lunch?", at(2), "<2@x>", folder="INBOX"), in_reply_to="<1@x>", references=("<1@x>",))
+    with Store(db, cfg.rules) as s:
+        s.record([root, reply])
+    downgrade(db, 3)
+    with Store(db, cfg.rules) as s:
+        assert {m.thread_id for m in s.mail(at(1))} == {"<1@x>", "<2@x>"}
+        assert s.record([root, reply]) == 0
+        assert {m.message_id: (m.in_reply_to, m.references, m.thread_id) for m in s.mail(at(1))} == {
+            "<1@x>": (None, (), "<1@x>"), "<2@x>": ("<1@x>", ("<1@x>",), "<1@x>")}
+        assert [r[0] for r in s.con.execute("SELECT thread_id FROM message")] == ["<1@x>"] * 2
+        # Headers once stored stay: mail read again cannot change what it said.
+        s.record([replace(reply, in_reply_to="<9@x>", references=("<9@x>",))])
+        assert {m.thread_id for m in s.mail(at(1))} == {"<1@x>"}
+
+
 def test_a_version_2_db_gains_heads(tmp_path, cfg):
     db = tmp_path / "state.db"
     with Store(db, cfg.rules) as s:
         s.record([mail("[OPS-1] Disk full is now Open", at(1))])
-    con = sqlite3.connect(db)
-    con.execute("ALTER TABLE message DROP COLUMN head")
-    con.execute("PRAGMA user_version = 2")
-    con.commit()
-    con.close()
+    downgrade(db, 2)
     with Store(db, cfg.rules) as s:
         [t] = s.tickets()
         assert (t.id, t.state) == ("OPS-1", "Open")

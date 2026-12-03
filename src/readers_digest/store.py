@@ -37,7 +37,10 @@ SCHEMA = """
 -- why, unless the mail is in a tickets folder, whose text is never kept.
 -- head is the start of the text of a mail stored from a tickets folder
 -- (Mail.head), never expired; NULL for mail stored from a mail folder, and
--- until a sync fetched it.
+-- until a sync fetched it. in_reply_to is Mail.in_reply_to, NULL for none;
+-- refs is Mail.references, its Message-IDs separated by spaces, "" for none.
+-- thread_id is Mail.thread_id. refs is NULL, and thread_id the mail's own
+-- Message-ID, for mail stored before version 4 until a sync reads it again.
 CREATE TABLE IF NOT EXISTS message (
     message_id TEXT PRIMARY KEY,
     account    TEXT NOT NULL,
@@ -49,6 +52,9 @@ CREATE TABLE IF NOT EXISTS message (
     body_text  TEXT,
     body_note  TEXT,
     head       TEXT,
+    in_reply_to TEXT,
+    refs       TEXT,
+    thread_id  TEXT,
     kind       TEXT NOT NULL,
     ticket_id  TEXT,
     title      TEXT,
@@ -152,7 +158,7 @@ CREATE TABLE IF NOT EXISTS meta (
 # and unchanged rules runs none of SCHEMA. A change to a table that exists
 # also needs a step in _upgrade that takes an older db's rows there; an added
 # one needs none, since _upgrade runs SCHEMA on any older db.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -172,6 +178,21 @@ class Mail:
     # The start of the text of a tickets folder's mail, for rules' body
     # patterns; None for a mail folder's mail, and when it was not fetched.
     head: str | None = None
+    # The last Message-ID of its In-Reply-To header, angle brackets kept;
+    # None when it has none. The last, since the obsolete form of RFC 5322,
+    # 4.5.4, may name the sender's <address> before it.
+    in_reply_to: str | None = None
+    # The Message-IDs of its References header, oldest ancestor first.
+    references: tuple[str, ...] = ()
+
+    @property
+    def thread_id(self) -> str:
+        """The Message-ID of the mail its thread starts with, as far as its headers tell.
+
+        That is the first of its References, else its In-Reply-To, else its
+        own Message-ID: so two replies to one mail share a thread id.
+        """
+        return self.references[0] if self.references else self.in_reply_to or self.message_id
 
 
 @dataclass(frozen=True)
@@ -344,6 +365,12 @@ class Store:
                 # Version 3 keeps the start of a ticket mail's body. Mail read
                 # before has none until a sync reads it again (record).
                 self.con.execute("ALTER TABLE message ADD COLUMN head TEXT")
+            if version in (1, 2, 3):
+                # Version 4 keeps thread headers. Mail stored before has none,
+                # so is its own thread, until a sync reads it again (record).
+                for column in ("in_reply_to", "refs", "thread_id"):
+                    self.con.execute(f"ALTER TABLE message ADD COLUMN {column} TEXT")
+                self.con.execute("UPDATE message SET thread_id = message_id")
             for statement in _statements(SCHEMA):
                 self.con.execute(statement)
             self.con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -382,10 +409,11 @@ class Store:
         """Store the mails not stored yet, refold the tickets they are about, and move `cursor`, atomically.
 
         A mail whose Message-ID is stored already is skipped, whatever
-        folder it is in, except that a head it brings is kept when the
-        stored mail, from a tickets folder, has none, and the mail matched again with it: so
-        reading old mail again (sync --rescan) gives it the head that mail
-        stored before heads existed lacks. Returns how many were new.
+        folder it is in, except that it fills what the stored mail lacks
+        because it was stored by an older version: its thread headers, and
+        a head when the stored mail, from a tickets folder, has none, the
+        mail then matched again with it. So reading old mail again
+        (sync --rescan) completes it. Returns how many were new.
         Raises ValueError for a mail whose sent_at has no timezone.
         """
         new = 0
@@ -395,17 +423,22 @@ class Store:
                 matched = _matched(self.rules, m.role, m.sender, m.subject, m.head)
                 c = self.con.execute(
                     "INSERT INTO message (message_id, account, folder, role, sent_at, sender, subject, body_text,"
-                    " body_note, head, kind, ticket_id, title, state, category, rule, tracker, url)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    " body_note, head, in_reply_to, refs, thread_id, kind, ticket_id, title, state, category, rule,"
+                    " tracker, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     " ON CONFLICT (message_id) DO NOTHING",
                     (m.message_id, m.account, m.folder, m.role, _utc(m.sent_at), m.sender, m.subject,
-                     m.body_text, m.body_note, m.head, *matched),
+                     m.body_text, m.body_note, m.head, m.in_reply_to, " ".join(m.references), m.thread_id, *matched),
                 )
                 if c.rowcount:
                     new += 1
                     touched |= _ticket_keys((matched.tracker, matched.ticket_id))
-                elif m.head is not None:
-                    touched |= self._add_head(m.message_id, m.head)
+                else:
+                    self.con.execute(
+                        "UPDATE message SET in_reply_to = ?, refs = ?, thread_id = ?"
+                        " WHERE message_id = ? AND refs IS NULL",
+                        (m.in_reply_to, " ".join(m.references), m.thread_id, m.message_id))
+                    if m.head is not None:
+                        touched |= self._add_head(m.message_id, m.head)
             _refold(self.con, touched)
             if cursor is not None:
                 self.con.execute(
@@ -689,7 +722,8 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
 
 def _mail(r: sqlite3.Row) -> Mail:
     return Mail(r["message_id"], r["account"], r["folder"], r["role"], _dt(r["sent_at"]), r["sender"],
-                   r["subject"], r["body_text"], r["body_note"], r["head"])
+                   r["subject"], r["body_text"], r["body_note"], r["head"], r["in_reply_to"],
+                   tuple((r["refs"] or "").split()))
 
 
 def _statements(script: str) -> Iterator[str]:
