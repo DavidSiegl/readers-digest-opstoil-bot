@@ -117,7 +117,8 @@ Features a fuller version could have; none is started.
 - **A ticket id holding `:` can clash with `TRACKER:ID`.** `snooze` and
   `unsnooze` match TICKET against each ticket's id and `tracker:id`, so
   the empty tracker's ticket `ABC:1` and tracker `ABC`'s ticket `1` both
-  match `ABC:1` and neither can be named (review 16). Rules' ticket
+  match `ABC:1`; `:ABC:1` names the first, and nothing names the second
+  (review 16). Rules' ticket
   patterns are the reader's, so nothing stops such an id. Closed by a
   separate `--tracker` option, or by preferring an exact `tracker:id`
   match over a bare id.
