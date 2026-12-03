@@ -14,6 +14,7 @@ def test_example_config_parses():
     # README's `match` example.
     m = cfg.rules.match("Request #48213 (Printer jammed): In progress", "help@helpdesk.example.com")
     assert (m.ticket, m.state, m.category) == ("48213", "In progress", "Helpdesk")
+    assert (cfg.digest.stale_days.of("Helpdesk"), cfg.digest.stale_days.of("OPS")) == (1, 5)
 
 
 def test_defaults_and_derived_values(cfg):
@@ -31,6 +32,14 @@ def test_defaults_and_derived_values(cfg):
     ("[sync]\ntimeout_s = 0\n", "timeout_s: must be more than 0"),
     ("[teams]\nenabled = 1\n", "enabled: must be true or false"),
     ("[digest]\nstale_days = 14\nwindow_days = 14\n", "stale_days: must be less than window_days"),
+    ("[digest]\nstale_days = { default = 3, Helpdesk = 20 }\n",
+     "stale_days: must be less than window_days for helpdesk \\(20 against 14\\)"),
+    ("[digest]\nstale_days = 3\nwindow_days = { Helpdesk = 2 }\n",
+     "stale_days: must be less than window_days for helpdesk \\(3 against 2\\)"),
+    ("[digest]\nstale_days = { Helpdesk = -1 }\n", "stale_days.Helpdesk: must not be negative"),
+    ("[digest]\nstale_days = { Helpdesk = \"1\" }\n", "stale_days.Helpdesk: must be a whole number"),
+    ("[digest]\nstale_days = \"1\"\n", "stale_days: must be a whole number or a table"),
+    ("[digest]\nstale_days = { Helpdesk = 1, HELPDESK = 2 }\n", "stale_days: HELPDESK is named twice"),
     ("[[rule]]\nname = \"x\"\nsubject = \"(\"\n", "not a regular expression"),
     ("[[rule]]\nname = \"x\"\nsubject = \"x\"\n", "no .*ticket"),
     ("[[rule]]\nname = \"update\"\nsubject = \"(?P<ticket>x)\"\n", "used twice"),
@@ -47,6 +56,17 @@ def test_mistakes_name_the_key(extra, message):
     base = CONFIG.split("[digest]")[0] if extra.startswith("[digest]") else CONFIG
     with pytest.raises(ConfigError, match=message):
         make_config(extra, base)
+
+
+def test_days_are_one_number_or_a_table_by_category_ignoring_case_with_a_default():
+    s = make_config("[digest]\nstale_days = { default = 4, Helpdesk = 1 }\nwindow_days = 30\n",
+                    CONFIG.split("[digest]")[0]).digest
+    assert [s.stale_days.of(c) for c in ("helpdesk", "HELPDESK", "OPS", None)] == [1, 1, 4, 4]
+    assert (s.stale_days.only, s.window_days.of("Helpdesk"), s.window_days.only) == (None, 30, 30)
+    plain = make_config().digest
+    assert (plain.stale_days.of("OPS"), plain.stale_days.only, plain.window_days.only) == (5, 5, 14)
+    no_default = make_config("[digest]\nstale_days = { Helpdesk = 1 }\n", CONFIG.split("[digest]")[0]).digest
+    assert no_default.stale_days.of("OPS") == 5
 
 
 def test_masks_are_the_built_in_kinds_named_in_their_own_order_then_the_patterns():

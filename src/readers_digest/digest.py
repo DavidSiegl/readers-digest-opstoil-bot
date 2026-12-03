@@ -90,7 +90,7 @@ class Digest:
     # Only tickets in DigestSettings.focus (or of unknown category) are in the lists below.
     focus_only: bool
     settings: DigestSettings
-    # Open tickets with mail within window_days, grouped by state: the
+    # Open tickets with mail within their category's window_days, grouped by state: the
     # states of DigestSettings.state_order in that order, then the others
     # by name, then None (no mail named one yet). Oldest first in each.
     # States are grouped ignoring case, and named as state_order spells
@@ -98,11 +98,11 @@ class Digest:
     open_by_state: list[tuple[str | None, list[Ticket]]]
     # Open, first seen at or after `since`, oldest first.
     new: list[Ticket]
-    # Open, with no mail for stale_days or more; quietest first.
+    # Open, with no mail for their category's stale_days or more; quietest first.
     stale: list[Ticket]
     # Closed at or after `since`, by when.
     closed: list[Ticket]
-    # How many open tickets are left out for having no mail within window_days.
+    # How many open tickets are left out for having no mail within their category's window_days.
     hidden: int
     # (account, folder, the threads of its unmatched mail sent at or after
     # `since`, as threads() orders them), for every `mail` folder in config
@@ -134,10 +134,8 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
     """
     s = cfg.digest
     tickets = [t for t in store.tickets() if not focus_only or in_focus(t, s)]
-    window_start = now - timedelta(days=s.window_days)
     all_open = [t for t in tickets if not s.is_closed(t.state)]
-    open_ = [t for t in all_open if t.last_seen >= window_start]
-    stale_before = now - timedelta(days=s.stale_days)
+    open_ = [t for t in all_open if now - t.last_seen <= timedelta(days=s.window_days.of(t.category))]
     closed = sorted((t for t in tickets if s.is_closed(t.state) and closed_at(t) >= since),
                     key=lambda t: (closed_at(t), t.id, t.tracker))
     mail_threads = threads(store.mail(since))
@@ -154,7 +152,8 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         settings=s,
         open_by_state=_by_state(open_, s.state_order),
         new=[t for t in open_ if t.first_seen >= since],
-        stale=sorted((t for t in open_ if t.last_seen <= stale_before), key=lambda t: (t.last_seen, t.id, t.tracker)),
+        stale=sorted((t for t in open_ if now - t.last_seen >= timedelta(days=s.stale_days.of(t.category))),
+                     key=lambda t: (t.last_seen, t.id, t.tracker)),
         closed=closed,
         hidden=len(all_open) - len(open_),
         mail=[(a, f, [x for x in mail_threads if (x.latest.account, x.latest.folder) == (a, f)])
@@ -169,6 +168,27 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         unparsed=unparsed,
         unparsed_subjects=subjects,
     )
+
+
+def stale_heading(s: DigestSettings) -> str:
+    """The heading of the stale tickets: it names their days when every category has the same."""
+    days = s.stale_days.only
+    return "Stale" if days is None else f"Stale: no mail for {days} days or more"
+
+
+def _stale_line(x: Ticket, d: Digest) -> str:
+    line = f"{_short_line(x, d)} · last mail {age(d.now - x.last_seen)} ago"
+    # A heading without days (stale_heading) leaves each line to name its own.
+    if d.settings.stale_days.only is None:
+        days = d.settings.stale_days.of(x.category)
+        line += f" · stale after {days} day{'' if days == 1 else 's'}"
+    return line
+
+
+def _hidden_line(d: Digest) -> str:
+    window = d.settings.window_days.only
+    return (f"Not shown: {d.hidden} open ticket{'s' if d.hidden != 1 else ''} with no mail "
+            + (f"in the last {window} days" if window is not None else "within its category's window_days"))
 
 
 def in_focus(t: Ticket, s: DigestSettings) -> bool:
@@ -219,8 +239,7 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
         out.append("")
 
     _section(out, f"New since {t(d.since)}", [_short_line(x, d) for x in d.new])
-    _section(out, f"Stale: no mail for {d.settings.stale_days} days or more",
-             [f"{_short_line(x, d)} · last mail {age(d.now - x.last_seen)} ago" for x in d.stale])
+    _section(out, stale_heading(d.settings), [_stale_line(x, d) for x in d.stale])
     _section(out, f"Closed since {t(d.since)}", [_short_line(x, d) for x in d.closed])
 
     for account, folder, in_folder in d.mail:
@@ -242,8 +261,7 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
         footer += f" · Last Teams read: {t(d.teams_runs.last_ok_at)}"
     out += ["---", "", footer]
     if d.hidden:
-        out.append(f"Not shown: {d.hidden} open ticket{'s' if d.hidden != 1 else ''} with no mail in the last "
-                   f"{d.settings.window_days} days")
+        out.append(_hidden_line(d))
     if d.unparsed_subjects:
         out += ["", "Newest unparsed subjects (a rule may be missing; `readers-digest unparsed` groups them all,"
                 " `readers-digest match` tries a rule):", ""]

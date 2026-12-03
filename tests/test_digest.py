@@ -1,7 +1,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
-from conftest import at, mail, mail_key, make_config, tag_thread, thread
+from conftest import CONFIG, at, mail, mail_key, make_config, tag_thread, thread
 
 from readers_digest.digest import (
     Thread,
@@ -71,6 +71,18 @@ def test_quiet_tickets_are_stale_and_quieter_ones_leave_the_window_and_are_count
     text = format_digest(d, UTC)
     assert "## Stale: no mail for 5 days or more (1)" in text and "last mail 6d ago" in text
     assert "Not shown: 1 open ticket with no mail in the last 14 days" in text
+
+
+def test_each_category_has_its_own_stale_and_window_days(store):
+    cfg = make_config("[digest]\nstale_days = { default = 5, dev = 1 }\nwindow_days = { default = 14, DEV = 3 }\n",
+                      CONFIG.split("[digest]")[0])
+    store.record([mail("[OPS-1] quiet", at(17)), mail("[DEV-1] quiet", at(17)), mail("[DEV-2] gone", at(16))])
+    d = collect(store, cfg, at(19), at(19, 12))
+    assert ids(d.stale) == ["DEV-1"] and d.hidden == 1
+    assert sorted(t.id for _, ts in d.open_by_state for t in ts) == ["DEV-1", "OPS-1"]
+    text = format_digest(d, UTC)
+    assert "## Stale (1)" in text and "last mail 2d ago · stale after 1 day" in text
+    assert "Not shown: 1 open ticket with no mail within its category's window_days" in text
 
 
 def test_tickets_closed_since_are_listed_and_older_closed_ones_are_not(store, cfg):
