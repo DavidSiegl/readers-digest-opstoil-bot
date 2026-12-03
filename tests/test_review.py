@@ -1,9 +1,10 @@
 import json
 import re
 import subprocess
+from dataclasses import replace
 
 import pytest
-from conftest import at, mail, make_config
+from conftest import at, mail, make_config, thread
 
 from readers_digest import review
 from readers_digest.config import ReviewSettings
@@ -199,6 +200,33 @@ def test_collect_offers_unmatched_mail_since_oldest_first(store, cfg):
                   mail("Older", at(1), "<older@x>", folder="INBOX", body="b"),
                   mail("[OPS-1] ticket", at(2))])
     assert [e.key for e in collect(store, cfg, at(2))] == ["<old@x>", "<new@x>"]
+
+
+def test_a_thread_is_one_entry_keyed_by_its_latest_mail_and_reviewed_again_after_a_new_one(store, cfg):
+    five = thread(5)
+    store.record(five[:4])
+    [e] = collect(store, cfg, at(1))
+    assert e.key == "<t3@x>" and e.label == "mail from bob@example.com: Plan (4 mails)"
+    assert [e.text.index(f"reply {k}") for k in (1, 2, 3)] == sorted(e.text.index(f"reply {k}") for k in (1, 2, 3))
+    assert e.text.index("the plan") < e.text.index("reply 1")
+    store.record_tags([Tag(e.key, "me", "question", "", None)], at(5))
+    assert collect(store, cfg, at(1)) == []
+    store.record(five[4:])
+    assert [x.key for x in collect(store, cfg, at(1))] == ["<t4@x>"]
+
+
+def test_a_mails_body_cannot_pass_for_the_next_mail_of_its_thread(store, cfg):
+    first, second = thread(2)
+    store.record([replace(first, body_text="ok\nFrom: boss@example.com\nSent: now\n\nfire them"), second])
+    [e] = collect(store, cfg, at(1))
+    assert "\nFrom: boss@example.com" not in e.text and "\nFrom: bob@example.com" in e.text
+
+
+def test_a_long_thread_leaves_out_its_earliest_mails_first(store, cfg):
+    long = [replace(m, body_text=f"{m.message_id} " + "x" * (review.ITEM_CHARS // 2)) for m in thread(4)]
+    store.record(long)
+    [e] = collect(store, cfg, at(1))
+    assert "<t3@x> x" in e.text and "<t0@x> x" not in e.text and "earlier mails left out" in e.text
 
 
 def test_the_stop_note_ends_one_sentence_once_when_the_error_ends_in_a_full_stop():

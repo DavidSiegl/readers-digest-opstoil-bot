@@ -1,9 +1,18 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
-from conftest import at, mail, make_config
+from conftest import at, mail, make_config, thread
 
-from readers_digest.digest import clean, collect, format_digest, mail_group, previous_working_day, sender_name
+from readers_digest.digest import (
+    Thread,
+    clean,
+    collect,
+    format_digest,
+    mail_group,
+    previous_working_day,
+    sender_name,
+    threads,
+)
 from readers_digest.store import Source, Tag
 
 
@@ -123,7 +132,7 @@ def test_mail_group_puts_the_readers_mail_first_and_fyi_noise_last():
     def tag(act, kind):
         return Tag("k", act, kind, "", None)
 
-    m = mail("Lunch?", at(1), "<l@x>", folder="INBOX")
+    m = Thread((mail("Lunch?", at(1), "<l@x>", folder="INBOX"),))
     assert mail_group(m, None) == 1
     assert mail_group(m, tag("me", "noise")) == 0
     assert mail_group(m, tag("nobody", "fyi")) == mail_group(m, tag("nobody", "noise")) == 2
@@ -135,11 +144,29 @@ def test_answered_mail_is_not_for_you_and_flagged_mail_is_whatever_its_tag():
         return Tag("k", act, kind, "", None)
 
     m = mail("Lunch?", at(1), "<l@x>", folder="INBOX")
-    answered, flagged = replace(m, answered=True), replace(m, flagged=True)
+    answered, flagged = Thread((replace(m, answered=True),)), Thread((replace(m, flagged=True),))
     assert mail_group(answered, tag("me", "question")) == 1
     assert mail_group(answered, tag("nobody", "fyi")) == 2
     assert mail_group(flagged, None) == mail_group(flagged, tag("nobody", "noise")) == 0
-    assert mail_group(replace(answered, flagged=True), tag("me", "question")) == 0
+    assert mail_group(Thread((replace(m, answered=True, flagged=True),)), tag("me", "question")) == 0
+
+
+def test_a_thread_is_answered_by_its_latest_mail_and_flagged_by_any():
+    first, *rest = thread(3)
+    me = Tag("k", "me", "question", "", None)
+    assert mail_group(Thread((replace(first, answered=True), *rest)), me) == 0
+    assert mail_group(Thread((first, rest[0], replace(rest[1], answered=True))), me) == 1
+    assert mail_group(Thread((replace(first, flagged=True), *rest)), None) == 0
+
+
+def test_threads_group_by_folder_and_thread_newest_first():
+    plan = thread(3)
+    other = mail("Lunch?", at(2, 12), "<l@x>", folder="INBOX")
+    elsewhere = replace(plan[1], message_id="<copy@x>", folder="Later")
+    got = threads([other, *reversed(plan), elsewhere])
+    assert [[m.message_id for m in x.mails] for x in got] == [
+        ["<t0@x>", "<t1@x>", "<t2@x>"], ["<l@x>"], ["<copy@x>"]]
+    assert (got[0].key, got[0].subject, got[0].latest.message_id) == ("<t2@x>", "Plan", "<t2@x>")
 
 
 def test_new_mail_is_listed_by_group_with_its_tag_and_summary(store, cfg):
@@ -160,6 +187,18 @@ def test_new_mail_is_listed_by_group_with_its_tag_and_summary(store, cfg):
         "FYI / noise (1):",
         "",
         "- 2026-11-02 10:00 · [nobody · noise] · News · Newsletter",
+    ]
+
+
+def test_a_thread_is_one_line_with_its_latest_mail_and_how_many_it_holds(store, cfg):
+    store.record([*thread(5), mail("Lunch?", at(3), "<l@x>", folder="INBOX", sender="bob@example.com")])
+    store.record_tags([Tag("<t4@x>", "me", "question", "Bob asks about the plan", None)], at(6))
+    text = format_digest(collect(store, cfg, at(1), at(6)), UTC)
+    section = text.split("## New mail in work/INBOX since 2026-11-01 10:00 (2)\n\n")[1].split("\n\n---")[0]
+    assert section.splitlines() == [
+        "- 2026-11-05 10:00 · [me · question] · bob@example.com · Plan · 5 mails",
+        "  - Bob asks about the plan",
+        "- 2026-11-03 10:00 · bob@example.com · Lunch?",
     ]
 
 

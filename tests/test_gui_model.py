@@ -102,6 +102,18 @@ def test_mail_read_again_as_answered_leaves_for_you_and_flagged_mail_joins_it(st
     assert _page(_view(store), "mail").count == 1
 
 
+def test_a_thread_is_one_row_with_its_mails_oldest_first(store):
+    root = _mail("<r@x>", "Plan", NOW - timedelta(hours=5), "INBOX", "the plan")
+    replies = [replace(_mail(f"<{k}@x>", "Re: Plan", NOW - timedelta(hours=5 - k), "INBOX", f"reply {k}"),
+                       references=("<r@x>",)) for k in range(1, 5)]
+    store.record([root, *replies])
+    [row] = _groups(store)["work/INBOX"].rows
+    assert (row.title, row.key) == ("Plan", "<4@x>")
+    assert model.Badge("5 mails") in row.badges
+    assert [line for line in row.details if line.startswith("reply") or line == "the plan"] == [
+        "the plan", "reply 1", "reply 2", "reply 3", "reply 4"]
+
+
 def _groups(store) -> dict:
     return {g.title: g for g in _page(_view(store), "mail").groups}
 

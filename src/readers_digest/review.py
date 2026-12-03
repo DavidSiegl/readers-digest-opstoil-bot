@@ -23,9 +23,9 @@ from datetime import datetime, tzinfo
 
 from readers_digest import failure_line
 from readers_digest.config import Config, ReviewSettings
-from readers_digest.digest import clean, md, sender_name
+from readers_digest.digest import Thread, clean, md, sender_name, threads
 from readers_digest.mask import Masker
-from readers_digest.store import Source, Store, Tag
+from readers_digest.store import Mail, Source, Store, Tag
 from readers_digest.teams.chat import Conversation, Message, display_title, review_key, to_me, unread
 
 # Text sent per entry, and per call of the command.
@@ -50,7 +50,7 @@ class ReviewError(Exception):
 class Entry:
     """One thing sent for review."""
 
-    # The tag's key: a mail's Message-ID, or teams.chat.review_key.
+    # The tag's key: a mail thread's Thread.key, or teams.chat.review_key.
     key: str
     # What the model cites as source: "m1", "t1".
     id: str
@@ -61,23 +61,42 @@ class Entry:
 
 
 def collect(store: Store, cfg: Config, since: datetime) -> list[Entry]:
-    """Every entry not reviewed yet: unmatched mail sent at or after `since`, oldest first, then unread Teams chats.
+    """Every entry not reviewed yet: threads of unmatched mail sent at or after `since`, then unread Teams chats.
 
-    Teams chats are entries only once Teams has been read; Teams' own read
-    marker decides which, not `since`.
+    The threads (digest.threads) come oldest latest mail first. Teams chats
+    are entries only once Teams has been read; Teams' own read marker
+    decides which, not `since`.
     """
     tags = store.tags()
-    out: list[Entry] = []
-    for n, m in enumerate(reversed(store.mail(since)), 1):
-        body = m.body_text if m.body_text is not None else f"(text not kept: {m.body_note})"
-        if len(body) > ITEM_CHARS:
-            body = body[:ITEM_CHARS] + "\n[cut]"
-        out.append(Entry(m.message_id, f"m{n}", f"mail from {sender_name(m.sender)}: {clean(m.subject)}",
-                         f"Mail in {m.account}/{m.folder}\nFrom: {m.sender}\nSubject: {m.subject}\n"
-                         f"Sent: {m.sent_at.isoformat(timespec='minutes')}\n\n{body}"))
+    out = [_mail_entry(x, f"m{n}") for n, x in enumerate(reversed(threads(store.mail(since))), 1)]
     if cfg.teams.enabled and store.last_runs(Source.TEAMS).last_ok_at:
         out += _teams_entries(store, cfg.review.reader)
     return [e for e in out if e.key not in tags]
+
+
+def _mail_entry(x: Thread, id_: str) -> Entry:
+    """Thread `x` as the entry `id_`: its mails oldest first, the earliest left out where they pass ITEM_CHARS."""
+    n = len(x.mails)
+    blocks = [_mail_block(m) for m in x.mails]
+    kept = 1
+    while kept < n and sum(map(len, blocks[-kept - 1:])) <= ITEM_CHARS:
+        kept += 1
+    head = f"Mail in {x.latest.account}/{x.latest.folder}" + (f", a thread of {n} mails, oldest first" if n > 1 else "")
+    if kept < n:
+        head += f"\n[{n - kept} earlier mails left out]"
+    label = f"mail from {sender_name(x.latest.sender)}: {clean(x.subject)}" + (f" ({n} mails)" if n > 1 else "")
+    return Entry(x.key, id_, label, "\n\n".join([head, *blocks[-kept:]]))
+
+
+def _mail_block(m: Mail) -> str:
+    # Every line of the body starts with "| ", so that no mail's text can
+    # pass for the headers of the next mail of its thread.
+    body = m.body_text if m.body_text is not None else f"(text not kept: {m.body_note})"
+    if len(body) > ITEM_CHARS:
+        body = body[:ITEM_CHARS] + "\n[cut]"
+    quoted = "\n".join(f"| {line}".rstrip() for line in body.splitlines())
+    return (f"From: {clean(m.sender)}\nSubject: {clean(m.subject)}\nSent: {m.sent_at.isoformat(timespec='minutes')}"
+            f"\n\n{quoted}")
 
 
 def _teams_entries(store: Store, reader: str) -> list[Entry]:

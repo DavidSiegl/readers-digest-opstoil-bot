@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import NamedTuple
 
-from readers_digest.digest import Digest, age, clean, mail_group, said, sender_name
-from readers_digest.store import LastRuns, Mail, Tag, Ticket
+from readers_digest.digest import Digest, Thread, age, clean, mail_group, said, sender_name
+from readers_digest.store import LastRuns, Tag, Ticket
 from readers_digest.teams.chat import Unread, link, review_key
 
 TIME_FORMAT = "%d.%m. %H:%M"
@@ -39,7 +39,7 @@ class Row:
     link: str | None = None
     # The reply the review drafted, which the row's copy button puts on the clipboard.
     draft: str | None = None
-    # Names the row across reloads, so the window can keep it open: a Ticket.key, a Message-ID, a review key.
+    # Names the row across reloads, so the window can keep it open: a Ticket.key, a Thread.key, a review key.
     key: str = ""
     warn: bool = False
 
@@ -114,11 +114,10 @@ def summary(v: View) -> str:
 
 
 def _actions(d: Digest) -> frozenset[str]:
-    """New tickets, each new reminder, mail for the reader (mail_group 0), unread Teams messages, and failed reads."""
+    """New tickets, each new reminder, mail threads for the reader (mail_group 0), unread Teams chats, failed reads."""
     out = {x.key for x in d.new}
     out.update(f"reminders {x.key} {x.reminders}" for _, xs in d.open_by_state for x in xs if x.reminders)
-    out.update(f"mail {m.message_id}" for _, _, ms in d.mail for m in ms
-               if mail_group(m, d.tags.get(m.message_id)) == 0)
+    out.update(f"mail {x.key}" for _, _, xs in d.mail for x in xs if mail_group(x, d.tags.get(x.key)) == 0)
     if d.teams_enabled:
         out.update(f"teams {review_key(u)}" for u in d.teams_unread)
     for name, st in (("mail", d.mail_runs), ("teams", d.teams_runs)):
@@ -178,13 +177,12 @@ def _closed_row(x: Ticket, d: Digest) -> Row:
 
 
 def _mail(d: Digest, t) -> Page:
-    """Mail per folder: for you, then the rest (unreviewed with it), then FYI and noise, folded."""
+    """Mail threads per folder: for you, then the rest (unreviewed with it), then FYI and noise, folded."""
     groups = []
-    for account, folder, mails in d.mail:
+    for account, folder, xs in d.mail:
         name = f"{clean(account)}/{clean(folder)}"
-        split = [tuple(_mail_row(m, d, t) for m in mails if mail_group(m, d.tags.get(m.message_id)) == g)
-                 for g in range(3)]
-        if not mails:
+        split = [tuple(_mail_row(x, d, t) for x in xs if mail_group(x, d.tags.get(x.key)) == g) for g in range(3)]
+        if not xs:
             groups.append(Group(name, ()))
             continue
         if split[0]:
@@ -193,7 +191,7 @@ def _mail(d: Digest, t) -> Page:
             groups.append(Group(name, split[1]))
         if split[2]:
             groups.append(Group(f"{name} · FYI / noise", split[2], folded=True))
-    for_me = sum(1 for _, _, ms in d.mail for m in ms if mail_group(m, d.tags.get(m.message_id)) == 0)
+    for_me = sum(1 for _, _, xs in d.mail for x in xs if mail_group(x, d.tags.get(x.key)) == 0)
     return Page("mail", "Mail", "mail-unread-symbolic", tuple(groups), for_me)
 
 
@@ -203,27 +201,33 @@ def _tag_badges(tag: Tag | None) -> tuple[Badge, ...]:
     return (Badge(clean(tag.act), warn=tag.act == "me"), Badge(clean(tag.kind)))
 
 
-def _flag_badges(m: Mail) -> tuple[Badge, ...]:
-    return ((Badge("flagged", warn=True),) if m.flagged else ()) + ((Badge("answered"),) if m.answered else ())
+def _flag_badges(x: Thread) -> tuple[Badge, ...]:
+    return ((Badge("flagged", warn=True),) if x.flagged else ()) + ((Badge("answered"),) if x.answered else ())
 
 
-def _mail_row(m: Mail, d: Digest, t) -> Row:
-    tag = d.tags.get(m.message_id)
+def _mail_row(x: Thread, d: Digest, t) -> Row:
+    """Thread `x` as a row: its latest mail, opening to the review's summary and each mail's text, oldest first."""
+    tag, last = d.tags.get(x.key), x.latest
     details = []
     if tag and tag.summary:
         details.append(tag.summary)
-    if m.body_text:
-        details.append(m.body_text.strip())
-    elif m.body_note:
-        details.append(f"(text not kept: {m.body_note})")
+    for m in x.mails:
+        # One mail needs no heading: the row's subtitle names it.
+        if len(x.mails) > 1:
+            details.append(f"{t(m.sent_at)} · {sender_name(m.sender)}")
+        if m.body_text:
+            details.append(m.body_text.strip())
+        elif m.body_note:
+            details.append(f"(text not kept: {m.body_note})")
+    count = (Badge(f"{len(x.mails)} mails"),) if len(x.mails) > 1 else ()
     return Row(
-        title=clean(m.subject) or "(no subject)",
-        subtitle=f"{t(m.sent_at)} · {sender_name(m.sender)}",
-        badges=_tag_badges(tag) + _flag_badges(m),
+        title=clean(x.subject) or "(no subject)",
+        subtitle=f"{t(last.sent_at)} · {sender_name(last.sender)}",
+        badges=count + _tag_badges(tag) + _flag_badges(x),
         details=tuple(details),
         draft=tag.draft if tag else None,
-        key=m.message_id,
-        warn=mail_group(m, tag) == 0,
+        key=x.key,
+        warn=mail_group(x, tag) == 0,
     )
 
 
