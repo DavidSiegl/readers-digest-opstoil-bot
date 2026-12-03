@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build what a release ships into dist/release/, replacing what was there: the sdist, the
-# wheel, and readers-digest.pyz, one file that runs on any Python 3.12 or later. Takes no
-# arguments and needs uv. Exit status 0 when all three are built, non-zero otherwise.
+# wheel, and readers-digest.pyz, one file that runs on any Python 3.12 or later (tested on
+# 3.12). Takes no arguments and needs uv. Exit status 0 when all three are built, non-zero
+# otherwise.
 #
 # scripts/release runs it on a pull request that touches a released path, and gate.yml's
 # release job on main before publishing (scripts/release's header). It must not need, or
