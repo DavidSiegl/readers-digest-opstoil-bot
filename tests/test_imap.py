@@ -332,13 +332,25 @@ def test_a_long_body_is_truncated_at_max_body_chars(cfg):
 
 
 def test_thread_headers_are_read_as_message_ids(cfg):
-    extra = ("In-Reply-To: <2@x.example> (Sam's mail of Monday) <old@x.example>",
+    # In-Reply-To in the obsolete phrase form of RFC 5322, 4.5.4, which names the sender's address first.
+    extra = ('In-Reply-To: Message from Sam <sam@x.example> of "Mon, 1 Jan" <2@x.example>',
              "References: <1@x.example>\r\n <2@x.example>")
     server = FakeServer({"INBOX": {1: msg(1, extra=extra), 2: msg(1, mid="<3@x.example>")}})
     first, plain = by_folder(run(server, cfg))["INBOX"].mails
     assert (first.in_reply_to, first.references, first.thread_id) == (
         "<2@x.example>", ("<1@x.example>", "<2@x.example>"), "<1@x.example>")
     assert (plain.in_reply_to, plain.references, plain.thread_id) == (None, (), "<3@x.example>")
+
+
+def test_a_message_id_with_a_comment_is_the_id_its_replies_name(cfg):
+    server = FakeServer({"INBOX": {
+        1: msg(2, mid="<1@x.example> (added by gateway)"),
+        2: msg(1, mid="<2@x.example>", extra=("References: <1@x.example>",)),
+        3: msg(1, mid="bare@x.example"),
+    }})
+    root, reply, bare = by_folder(run(server, cfg))["INBOX"].mails
+    assert root.message_id == root.thread_id == reply.thread_id == "<1@x.example>"
+    assert bare.message_id == "bare@x.example"
 
 
 def test_a_mail_without_message_id_gets_a_stable_synthetic_one(cfg):

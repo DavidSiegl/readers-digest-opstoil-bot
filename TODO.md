@@ -78,3 +78,10 @@ Features a fuller version could have; none is started.
   and four nits (review 04 F3-F6: the header's fallbacks and lost compare
   link, two unchecked writes). Template code: closed by agent-estate's
   `.scratch/template-ci/issues/03` and a `copier update`.
+- **A chain of replies without References splits.** `Mail.thread_id` is
+  the first of References, else In-Reply-To: a reply that sets
+  In-Reply-To alone takes its parent's id, not its thread's root, so
+  `<3>` answering `<2>`, which answered `<1>`, makes a thread of its own
+  (review 09). RFC 5322 asks for References, so few mailers omit it.
+  Closed by taking the stored parent's thread id when References is
+  empty; mail/04, which groups by thread, is where it would show.

@@ -186,6 +186,24 @@ def test_a_version_3_db_makes_each_stored_mail_its_own_thread(tmp_path, cfg):
         assert {m.thread_id for m in s.mail(at(1))} == {"<1@x>"}
 
 
+def test_record_gives_a_mail_stored_before_version_4_the_thread_headers_it_lacks(tmp_path, cfg):
+    db = tmp_path / "state.db"
+    root = mail("Lunch?", at(1), "<1@x>", folder="INBOX")
+    reply = replace(mail("Re: Lunch?", at(2), "<2@x>", folder="INBOX"), in_reply_to="<1@x>", references=("<1@x>",))
+    with Store(db, cfg.rules) as s:
+        s.record([root, reply])
+    downgrade(db, 3)
+    with Store(db, cfg.rules) as s:
+        assert {m.thread_id for m in s.mail(at(1))} == {"<1@x>", "<2@x>"}
+        assert s.record([root, reply]) == 0
+        assert {m.message_id: (m.in_reply_to, m.references, m.thread_id) for m in s.mail(at(1))} == {
+            "<1@x>": (None, (), "<1@x>"), "<2@x>": ("<1@x>", ("<1@x>",), "<1@x>")}
+        assert [r[0] for r in s.con.execute("SELECT thread_id FROM message")] == ["<1@x>"] * 2
+        # Headers once stored stay: mail read again cannot change what it said.
+        s.record([replace(reply, in_reply_to="<9@x>", references=("<9@x>",))])
+        assert {m.thread_id for m in s.mail(at(1))} == {"<1@x>"}
+
+
 def test_a_version_2_db_gains_heads(tmp_path, cfg):
     db = tmp_path / "state.db"
     with Store(db, cfg.rules) as s:

@@ -37,10 +37,10 @@ SCHEMA = """
 -- why, unless the mail is in a tickets folder, whose text is never kept.
 -- head is the start of the text of a mail stored from a tickets folder
 -- (Mail.head), never expired; NULL for mail stored from a mail folder, and
--- until a sync fetched it. in_reply_to and refs (Message-IDs separated by
--- spaces, "" for none) are Mail.in_reply_to and Mail.references, NULL for
--- mail stored before version 4; thread_id is Mail.thread_id, and for that
--- mail its own Message-ID.
+-- until a sync fetched it. in_reply_to is Mail.in_reply_to, NULL for none;
+-- refs is Mail.references, its Message-IDs separated by spaces, "" for none.
+-- thread_id is Mail.thread_id. refs is NULL, and thread_id the mail's own
+-- Message-ID, for mail stored before version 4 until a sync reads it again.
 CREATE TABLE IF NOT EXISTS message (
     message_id TEXT PRIMARY KEY,
     account    TEXT NOT NULL,
@@ -178,8 +178,9 @@ class Mail:
     # The start of the text of a tickets folder's mail, for rules' body
     # patterns; None for a mail folder's mail, and when it was not fetched.
     head: str | None = None
-    # The first Message-ID of its In-Reply-To header, angle brackets kept;
-    # None when it has none.
+    # The last Message-ID of its In-Reply-To header, angle brackets kept;
+    # None when it has none. The last, since the obsolete form of RFC 5322,
+    # 4.5.4, may name the sender's <address> before it.
     in_reply_to: str | None = None
     # The Message-IDs of its References header, oldest ancestor first.
     references: tuple[str, ...] = ()
@@ -366,7 +367,7 @@ class Store:
                 self.con.execute("ALTER TABLE message ADD COLUMN head TEXT")
             if version in (1, 2, 3):
                 # Version 4 keeps thread headers. Mail stored before has none,
-                # and sync --rescan skips stored mail, so each is its own thread.
+                # so is its own thread, until a sync reads it again (record).
                 for column in ("in_reply_to", "refs", "thread_id"):
                     self.con.execute(f"ALTER TABLE message ADD COLUMN {column} TEXT")
                 self.con.execute("UPDATE message SET thread_id = message_id")
@@ -408,10 +409,11 @@ class Store:
         """Store the mails not stored yet, refold the tickets they are about, and move `cursor`, atomically.
 
         A mail whose Message-ID is stored already is skipped, whatever
-        folder it is in, except that a head it brings is kept when the
-        stored mail, from a tickets folder, has none, and the mail matched again with it: so
-        reading old mail again (sync --rescan) gives it the head that mail
-        stored before heads existed lacks. Returns how many were new.
+        folder it is in, except that it fills what the stored mail lacks
+        because it was stored by an older version: its thread headers, and
+        a head when the stored mail, from a tickets folder, has none, the
+        mail then matched again with it. So reading old mail again
+        (sync --rescan) completes it. Returns how many were new.
         Raises ValueError for a mail whose sent_at has no timezone.
         """
         new = 0
@@ -430,8 +432,13 @@ class Store:
                 if c.rowcount:
                     new += 1
                     touched |= _ticket_keys((matched.tracker, matched.ticket_id))
-                elif m.head is not None:
-                    touched |= self._add_head(m.message_id, m.head)
+                else:
+                    self.con.execute(
+                        "UPDATE message SET in_reply_to = ?, refs = ?, thread_id = ?"
+                        " WHERE message_id = ? AND refs IS NULL",
+                        (m.in_reply_to, " ".join(m.references), m.thread_id, m.message_id))
+                    if m.head is not None:
+                        touched |= self._add_head(m.message_id, m.head)
             _refold(self.con, touched)
             if cursor is not None:
                 self.con.execute(

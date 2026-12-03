@@ -342,7 +342,10 @@ def _headers(raw: bytes, account: str, f: Folder) -> tuple[Mail | None, str]:
     if sent_at.tzinfo is None:
         # "-0000" means the zone is unknown; UTC is the least wrong reading.
         sent_at = sent_at.replace(tzinfo=UTC)
+    # The bare <id>, as its replies' In-Reply-To and References name it; text
+    # with none (a Message-ID without brackets) is kept as it is.
     message_id = _decode(msg.get("Message-ID", "")).strip()
+    message_id = next(iter(_MSG_ID.findall(message_id)), message_id)
     if not message_id:
         # Stable across runs and across UID renumbering, so dedup still works.
         h = hashlib.sha256(f"{sent_at.isoformat()}\0{sender}\0{subject}".encode()).hexdigest()
@@ -350,7 +353,7 @@ def _headers(raw: bytes, account: str, f: Folder) -> tuple[Mail | None, str]:
     in_reply_to = _MSG_ID.findall(_decode(msg.get("In-Reply-To", "")))
     references = tuple(_MSG_ID.findall(_decode(msg.get("References", ""))))
     return Mail(message_id, account, f.name, f.role.value, sent_at, sender, subject,
-                in_reply_to=in_reply_to[0] if in_reply_to else None, references=references), ""
+                in_reply_to=in_reply_to[-1] if in_reply_to else None, references=references), ""
 
 
 def _body(raw: bytes) -> tuple[str | None, str | None]:
