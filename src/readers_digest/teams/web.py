@@ -34,7 +34,7 @@ from readers_digest import write_private
 from readers_digest.config import TeamsSettings
 from readers_digest.teams import chat
 from readers_digest.teams.chat import Conversation, Message
-from readers_digest.teams.shape import skeleton, url_pattern
+from readers_digest.teams.shape import READS, Recording
 
 __all__ = ["PlaywrightError", "NotLoggedIn", "TeamsError", "last_login", "login", "probe", "profile_dir", "read"]
 
@@ -269,7 +269,7 @@ def _read_only(route) -> None:
     # The client could mark a chat read (a PUT of its consumption horizon)
     # when it opens one; that would take away the very marker this tool
     # reads, and the tool only reads.
-    if route.request.method in ("GET", "HEAD", "OPTIONS"):
+    if route.request.method in READS:
         route.continue_()
     else:
         route.abort()
@@ -291,29 +291,27 @@ def _text(page: Page) -> str:
         return ""  # navigating; the next second looks again
 
 
-def probe(db: Path, settings: TeamsSettings, out: Path, wait_s: int = PROBE_WAIT_S) -> int:
-    """Record in `out` the shape of every chat and channel call the client makes, without its content.
+def probe(db: Path, settings: TeamsSettings, out: Path, wait_s: int = PROBE_WAIT_S) -> tuple[int, int]:
+    """Record in `out` the shape of the client's chat and channel calls and of every HTTP write it makes.
 
-    For fixing the reader when Microsoft changes what Teams sends: per call
-    the method, the URL with ids replaced, the status, the request's header
-    names (never their values) and the JSON's skeleton. Returns how many
-    calls; raises as read() does.
+    For fixing the reader when Microsoft changes what Teams sends, and for
+    finding what the client writes (shape.Recording says what is kept:
+    never a value of a header, a query or a body). Returns how many chat
+    and channel calls and how many writes it recorded; raises as read() does.
     """
-    calls: list[dict] = []
+    rec = Recording(API)
 
-    def record(r) -> None:
-        if not API.match(r.url):
-            return
+    def body(r) -> object:
         try:
-            body = skeleton(r.json())
+            return r.json()
         except (PlaywrightError, ValueError):
-            body = None
-        calls.append({"method": r.request.method, "url": url_pattern(r.url), "status": r.status,
-                      "request_headers": sorted(r.request.headers), "body": body})
+            return None
 
     with browser(db, settings) as ctx:
-        ctx.on("response", record)
-        page = _open(ctx, settings, lambda: bool(calls))
+        ctx.on("request", lambda r: rec.request(r.method, r.url))
+        ctx.on("response", lambda r: rec.response(r.request.method, r.url, r.status, r.request.headers,
+                                                  lambda: body(r)))
+        page = _open(ctx, settings, lambda: bool(rec.calls))
         page.wait_for_timeout(wait_s * 1000)
-    write_private(out, json.dumps(calls, indent=1, ensure_ascii=False))
-    return len(calls)
+    write_private(out, rec.json())
+    return len(rec.calls), len(rec.writes)

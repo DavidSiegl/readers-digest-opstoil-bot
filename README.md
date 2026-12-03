@@ -232,7 +232,7 @@ readers-digest show      # prints the digest and writes digest.md
 | `gui` | Open the window with a tray icon. |
 | `check` | Test the setup, one line per check: the config loads; each account's password command, its login and its folders, with the closest names on the server for a folder that is not there; with Teams on, Playwright, Chromium and the last `teams-login`; that `[review] command` is on PATH. Reads no mail; exit 1 if a check fails. |
 | `teams-login` | Log in to Teams once, in the tool's own browser profile. |
-| `teams-probe` | Record the shape of Teams' chat calls, without content, into `teams-probe.json` (see [Teams](#teams)). |
+| `teams-probe` | Record the shape of Teams' chat calls and the client's HTTP writes, without content, into `teams-probe.json` (see [Teams](#teams)). |
 
 `readers-digest --help` and `readers-digest COMMAND --help` list every option.
 
@@ -287,7 +287,9 @@ Microsoft wants the password again, sync says so, and you run
 
 This reads the Teams web app's own calls, which Microsoft does not document
 and may change. `readers-digest teams-probe` records their shape, without
-content, into `teams-probe.json` for when they do.
+content, into `teams-probe.json` for when they do, and lists every HTTP write
+the client makes, on any host, by method and URL with its ids and values left
+out (what it sends over its WebSocket is not seen).
 
 ## Running it on a timer
 

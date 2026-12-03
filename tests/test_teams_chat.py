@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -20,7 +21,7 @@ from readers_digest.teams.chat import (
     to_me,
     unread,
 )
-from readers_digest.teams.shape import skeleton, url_pattern
+from readers_digest.teams.shape import Recording, skeleton, url_pattern
 
 ME = my_mri("00000000-aaaa")
 BOB = "8:orgid:11111111-bbbb"
@@ -162,6 +163,50 @@ def test_url_pattern_hides_ids_and_query_values():
                                 "?view=…&pageSize=…")
     assert url_pattern("https://example.com/api/users/12345678-aaaa-bbbb") == "https://example.com/api/users/{id}"
     assert url_pattern("https://example.com/api/v3/teams/users/me") == "https://example.com/api/v3/teams/users/me"
+
+
+def test_url_pattern_names_a_kind_of_conversation_but_not_a_persons():
+    base = "https://teams.example.com/api/chatsvc/emea/v1/users/ME/conversations/"
+    assert url_pattern(base + "48:notifications/messages") == base + "48:notifications/messages"
+    assert url_pattern(base + "48%3Anotifications/messages") == base + "48%3Anotifications/messages"
+    assert url_pattern(base + "8:orgid:0000-aaaa/messages") == base + "{id}/messages"
+    assert url_pattern(base + "48:calllogs9/messages") == base + "{id}/messages"
+    assert url_pattern(base + "48%3anotifications/messages") == base + "48%3anotifications/messages"
+    assert url_pattern(base + "8%3aorgid%3aalice/messages") == base + "{id}/messages"
+
+
+@pytest.mark.parametrize("url, pattern", [
+    ("https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token",
+     "https://login.microsoftonline.com/{id}/oauth2/v2.0/token"),
+    ("https://x.example/api/mt/emea/beta/users/alice@contoso.com/properties",
+     "https://x.example/api/mt/emea/beta/users/{id}/properties"),
+    ("https://x.example/api/v1/devices/A1B2C3D4-AAAA-BBBB-CCCC-DDDDEEEEFFFF", "https://x.example/api/v1/devices/{id}"),
+    ("https://x.example/api/v1/devices/a1b2c3d4e5f60718a1b2c3d4e5f60718", "https://x.example/api/v1/devices/{id}"),
+    ("https://x.example/api/v1/", "https://x.example/api/v1/"),
+])
+def test_url_pattern_keeps_only_words_that_name_a_kind_of_call(url, pattern):
+    assert url_pattern(url) == pattern
+
+
+def test_a_recording_lists_every_write_on_any_host_and_keeps_only_chat_replies_whole():
+    rec = Recording(re.compile(r"^https://teams\.example\.com/api/chatsvc/"))
+    chats = "https://teams.example.com/api/chatsvc/emea/v1/users/ME/conversations/48:notifications/messages?x=1"
+    for method, url in [("GET", chats), ("PUT", chats + "&y=2"), ("POST", "https://login.example.com/oauth2/token"),
+                        ("OPTIONS", "https://telemetry.example.com/collect"), ("HEAD", chats)]:
+        rec.request(method, url)
+    rec.response("GET", chats, 200, {"authorization": "Bearer secret"}, lambda: {"messages": [{"content": "Hi"}]})
+    rec.response("POST", "https://login.example.com/oauth2/token", 200, {}, lambda: {"access_token": "secret"})
+    rec.response("GET", chats, 500, {}, lambda: None)
+    assert rec.writes == [
+        {"method": "PUT", "url": "https://teams.example.com/api/chatsvc/emea/v1/users/ME/conversations/"
+                                 "48:notifications/messages?x=…&y=…"},
+        {"method": "POST", "url": "https://login.example.com/oauth2/token"}]
+    assert rec.calls == [
+        {"method": "GET", "url": url_pattern(chats), "status": 200, "request_headers": ["authorization"],
+         "body": {"messages": {"<list>": 1, "first": {"content": "aa"}}}},
+        {"method": "GET", "url": url_pattern(chats), "status": 500, "request_headers": [], "body": None}]
+    assert "secret" not in rec.json()
+    assert json.loads(rec.json()) == {"calls": rec.calls, "writes": rec.writes}
 
 
 def test_oldest_arrival_counts_every_event_not_only_text():

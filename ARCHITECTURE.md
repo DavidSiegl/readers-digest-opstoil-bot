@@ -68,7 +68,7 @@ not stored. Changing `[digest]` takes effect on the next `show`.
 | `teams/commands.py` | The Teams side of `sync`, and `teams-login` and `teams-probe`; imports `teams/web.py` only when one runs. |
 | `teams/chat.py` | Pure parsing of Teams' chat JSON into conversations and messages; what is unread. |
 | `teams/web.py` | The Playwright side: the tool's own Chromium profile, login, read-only fetching. Imported only when Teams is enabled. |
-| `teams/shape.py` | The content-free shape of Teams' replies, for `teams-probe`. |
+| `teams/shape.py` | What `teams-probe` records, content-free: the shape of Teams' replies and the client's writes on any host; `READS`, the methods the reader lets through to the chat service. |
 | `digest.py` | Turning the store into a `Digest` for a moment in time, and rendering it as Markdown. |
 | `review.py` | Building the review prompt, running the command, checking its answer, rendering review.md. |
 | `mask.py` | Replacing the values `[review] mask` names with placeholders for the model, and putting them back in its answer. |
