@@ -20,11 +20,14 @@ Features a fuller version could have; none is started.
 
 ## Open issues
 
-- **A reply goes to the sender, not to Reply-To.** The window's reply
-  button addresses the thread's latest mail's From address, since sync
-  keeps no Reply-To header: a reply to a mailing list's or a no-reply
-  sender's mail needs its address changed in the mail client. Closed by
-  keeping Reply-To with the mail and preferring it.
+- **A reply goes to whoever wrote last, not to Reply-To.** The window's
+  reply button addresses the From of the thread's latest mail, since
+  sync keeps no Reply-To header and does not know the reader's own
+  address (`Account.user` is the IMAP login): a reply to a mailing list's
+  or a no-reply sender's mail, or to a thread whose latest mail is the
+  reader's own (a cc to self), needs its address changed in the mail
+  client. Closed by keeping Reply-To with the mail and preferring it,
+  and by skipping mail from addresses the config names as the reader's.
 - **The reopen count reads every state mail on each refresh.**
   `Store.state_history` reads and converts every state-naming mail in the
   store, for all tickets and all time, on each `collect` (each digest and

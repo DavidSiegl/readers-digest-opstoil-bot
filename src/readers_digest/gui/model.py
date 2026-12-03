@@ -55,12 +55,14 @@ class Reply(NamedTuple):
     subject: str
 
 
-# A subject a reply has been made to: "Re:", or Outlook's German "AW:", in any case.
-_REPLY_PREFIX = re.compile(r"\s*(?:re|aw)\s*:", re.IGNORECASE)
+# A subject a reply has been made to: "Re:" in any case, or Outlook's German "AW:" as Outlook writes it, so an
+# English "Aw: missed the train" still gets one. Other languages' prefixes ("SV:", "Antw:") and counted ones
+# ("Re[2]:") are not known, and get a "Re: " before them.
+_REPLY_PREFIX = re.compile(r"\s*(?:(?i:re)|AW)\s*:")
 
 
 def reply_subject(subject: str) -> str:
-    """`subject` as a reply's: with "Re: " before it, unless it starts with "Re:" or "AW:" in any case."""
+    """`subject` as a reply's: with "Re: " before it, unless it starts with one (_REPLY_PREFIX)."""
     return subject if _REPLY_PREFIX.match(subject) else f"Re: {subject}"
 
 

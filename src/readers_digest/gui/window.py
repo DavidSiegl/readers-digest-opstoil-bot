@@ -46,6 +46,8 @@ APP_NAME = "Toil Digest"
 FULL_NAME = "A Reader's Digest Opstoil Bot"
 # The timer may sync in the background; the db is cheap to read again.
 RELOAD_S = 60
+# xdg-email's exit status when it found no tool to compose mail with (xdg-email(1), EXIT CODES).
+XDG_NO_TOOL = 3
 # Seconds `gui --check` may take before a restart is given up: it imports GTK.
 CHECK_S = 30
 # A toast shows one line; a longer error is cut to this many characters.
@@ -414,30 +416,55 @@ class Window(Adw.ApplicationWindow):
         ).present(self)
 
     def open_link(self, uri: str) -> None:
-        """Open `uri` with the reader's handler for it: a web page in the browser, a mailto: URI in the mail client."""
-        Gtk.UriLauncher(uri=uri).launch(self, None, None, None)
+        """Open `uri` with the reader's handler for it: a web page in the browser, a mailto: URI in the mail client.
+
+        Returns at once; a toast says so if nothing opened it.
+        """
+        self._launch(uri, lambda: self.toast("Nothing could open the link"))
+
+    def _launch(self, uri: str, failed: Callable[[], None]) -> None:
+        """Hand `uri` to its handler without waiting, calling `failed()` if none opened it."""
+        def done(launcher: Gtk.UriLauncher, res: Gio.AsyncResult) -> None:
+            try:
+                launcher.launch_finish(res)
+            except GLib.Error:
+                failed()
+
+        Gtk.UriLauncher(uri=uri).launch(self, None, done)
 
     def write_reply(self, reply: model.Reply, text: str) -> None:
-        """Open a new message in the reader's mail client, as model.reply_uri gives it; the reader sends it there.
+        """Open a new message to `reply.to`, titled `reply.subject`, with the plain text `text` as its body, in the
+        reader's mail client, for the reader to send from there.
 
-        xdg-email opens it, as it knows mail clients' own ways to (Thunderbird's -compose); where it is
-        missing or fails, the mailto: URI goes to its handler (open_link). Returns at once: a mail client
-        that xdg-email starts may keep it running.
+        Returns at once. If no mail client opened it, `text` goes on the clipboard and a toast says so, so the
+        reader's edit is not lost; the clipboard may be set long after, as below.
         """
         uri = model.reply_uri(reply, text)
+
+        def lost() -> None:
+            self.copy(text, "the reply: no mail client opened it")
+
+        # xdg-email knows mail clients' own ways in (Thunderbird's -compose); when it finds no tool at all, the
+        # URI's handler gets a try. It may run the client in the foreground and exit with the client's status,
+        # perhaps hours later, so any other failure only saves the text: trying again could open a second message.
         try:
             proc = Gio.Subprocess.new(["xdg-email", uri], Gio.SubprocessFlags.NONE)
         except GLib.Error:
-            self.open_link(uri)
+            self._launch(uri, lost)
             return
 
         def done(p: Gio.Subprocess, res: Gio.AsyncResult) -> None:
             try:
-                p.wait_check_finish(res)
+                p.wait_finish(res)
             except GLib.Error:
-                self.open_link(uri)
+                lost()
+                return
+            if p.get_if_exited() and p.get_exit_status() == XDG_NO_TOOL:
+                self._launch(uri, lost)
+            elif not p.get_successful():
+                lost()
 
-        proc.wait_check_async(None, done)
+        proc.wait_async(None, done)
 
 
 def _restore(adj: Gtk.Adjustment, pos: float) -> bool:
@@ -547,14 +574,14 @@ def _draft_button(draft: str, reply: model.Reply | None, win: Window) -> Gtk.But
 def _reply_dialog(reply: model.Reply, draft: str, win: Window) -> None:
     """Show `draft` for editing, with buttons that copy the edited text or hand it to win.write_reply."""
     # A text buffer holds plain text, so mail text in the draft is never read as markup.
-    text = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12, left_margin=12,
-                        right_margin=12)
-    text.get_buffer().set_text(draft)
+    editor = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12, left_margin=12,
+                          right_margin=12)
+    editor.get_buffer().set_text(draft)
     dialog = Adw.Dialog(content_width=640, content_height=480)
     dialog.set_title(f"{reply.subject} → {reply.to}")
 
     def edited() -> str:
-        buf = text.get_buffer()
+        buf = editor.get_buffer()
         return buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
 
     def send() -> None:
@@ -562,11 +589,13 @@ def _reply_dialog(reply: model.Reply, draft: str, win: Window) -> None:
         dialog.close()
 
     bar = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6)
-    bar.append(_choice("Copy", lambda: win.copy(edited(), "the reply")))
-    send_btn = _choice("Open in mail client", send)
-    send_btn.set_css_classes(["suggested-action"])
+    copy_btn = Gtk.Button(label="Copy")
+    copy_btn.connect("clicked", lambda _b: win.copy(edited(), "the reply"))
+    send_btn = Gtk.Button(label="Open in mail client", css_classes=["suggested-action"])
+    send_btn.connect("clicked", lambda _b: send())
+    bar.append(copy_btn)
     bar.append(send_btn)
-    view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=text, vexpand=True))
+    view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=editor, vexpand=True))
     view.add_top_bar(Adw.HeaderBar())
     view.add_bottom_bar(bar)
     dialog.set_child(view)

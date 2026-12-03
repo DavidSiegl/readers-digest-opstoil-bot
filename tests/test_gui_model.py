@@ -198,6 +198,7 @@ def test_a_mail_row_has_a_reply_only_with_a_draft_and_a_sender_address(store):
     ("Disk full", "Re: Disk full"),
     ("RE: Disk full", "RE: Disk full"),
     ("AW: Platte voll", "AW: Platte voll"),
+    ("Aw: missed the train", "Re: Aw: missed the train"),
     ("Re:Disk", "Re:Disk"),
     ("Reply needed", "Re: Reply needed"),
     ("", "Re: "),
