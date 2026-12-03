@@ -81,7 +81,8 @@ def _account(a: Account, timeout: float, connect: Callable | None) -> Iterator[L
     for f in a.folders:
         why = found.refused.get(f.name)
         if why is not None:
-            close = get_close_matches(f.name, found.listed, n=3, cutoff=0.6)
+            # A folder LIST shows that EXAMINE refused is no typo: it is not offered as its own fix.
+            close = get_close_matches(f.name, [n for n in found.listed if n != f.name], n=3, cutoff=0.6)
             why += f"; did you mean {', '.join(close)}?" if close else ""
         yield f"{a.name}/{f.name}", why
 
