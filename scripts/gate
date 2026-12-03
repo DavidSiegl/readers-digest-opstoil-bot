@@ -20,15 +20,18 @@
 # neither), so a change to them first applies to the changes after it. This script, pytest's and coverage's options and the tool
 # versions in uv.lock are the tree's, so a change can alter how it is itself judged;
 # auto-merge, where it is set up, trusts a pull request that far (the header of
-# .github/workflows/automerge.yml). What each check means is in
+# .github/workflows/automerge.yml). uv.lock must exist and match pyproject.toml: uv would
+# otherwise lock afresh here and pass a change that merges a missing or stale lock. What
+# each check means is in
 # https://github.com/DavidSiegl/octoflow-gate/blob/main/docs/quality-gate.md
 #
 # Exit status: 0 for GATE: OK, 1 for GATE: ERROR (quality.md says why), 2 when the change
 # could not be judged: this script failing before the gate runs (no download, a hash
-# mismatch, pytest unable to run the tests, BASE not a commit), or the gate exiting with
-# anything but 0 or 1 (its own 2, an interrupt's 130, a crash), or with 1 but no quality.md
-# (the dynamic loader's 1 where the machine's glibc is older than the release needs). A failing test does not
-# stop the run; the gate reports it.
+# mismatch, uv.lock missing or out of date with pyproject.toml, pytest unable to run the
+# tests, BASE not a commit), or the gate exiting with anything but 0 or 1 (its own 2, an
+# interrupt's 130, a crash), or with 1 but no quality.md (the dynamic loader's 1 where the
+# machine's glibc is older than the release needs). A failing test does not stop the run;
+# the gate reports it.
 #
 # The release tarball is downloaded once per pin, version and SHA-256, into
 # $XDG_CACHE_HOME/octoflow-gate/<version>/<sha256>.tar.gz, and each run checks it against
@@ -89,6 +92,12 @@ docs_only=false
 if git diff --quiet "$base" "${not_docs[@]}" &&
 	untracked=$(git ls-files --others --exclude-standard "${not_docs[@]}") && [[ -z $untracked ]]; then
 	docs_only=true
+fi
+
+if ! uv lock --check; then
+	echo "gate: uv lock --check failed, as uv says above: uv.lock is missing or out of date," \
+		"or uv could not resolve" >&2
+	exit 2
 fi
 
 reports=()
