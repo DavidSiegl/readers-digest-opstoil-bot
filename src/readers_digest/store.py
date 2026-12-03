@@ -48,7 +48,8 @@ SCHEMA = """
 -- answered and flagged are Mail.answered and Mail.flagged (0 or 1) as the
 -- last sync that read the mail in its folder found them. gone is 1 for mail
 -- of a mail folder that the last sync no longer found there (mark_gone):
--- moved or deleted in another client; the digest leaves it out.
+-- moved or deleted in another client; the digest leaves it out. calendar is
+-- Mail.calendar, never expired and kept when the mail is gone.
 CREATE TABLE IF NOT EXISTS message (
     message_id TEXT PRIMARY KEY,
     account    TEXT NOT NULL,
@@ -75,7 +76,8 @@ CREATE TABLE IF NOT EXISTS message (
     tracker    TEXT,
     url        TEXT,
     section    TEXT,
-    assignee   TEXT
+    assignee   TEXT,
+    calendar   TEXT
 );
 CREATE INDEX IF NOT EXISTS message_tracker_ticket ON message (tracker, ticket_id);
 CREATE INDEX IF NOT EXISTS message_sent_at ON message (sent_at);
@@ -198,8 +200,9 @@ CREATE TABLE IF NOT EXISTS meta (
 # to how _fold reads mail needs it raised too, since an upgrade refolds every
 # ticket: version 8 has a state spelled in another case keep its state_at.
 # Version 9 adds the snooze table, 10 the section of message and ticket, 11
-# marks a run's failure that wants a login, 12 the assignee of message and ticket.
-SCHEMA_VERSION = 12
+# marks a run's failure that wants a login, 12 the assignee of message and ticket,
+# 13 the calendar of message.
+SCHEMA_VERSION = 13
 
 # The columns each version added to a table older than it, as (version, table,
 # column definition), for Store._add_columns. A row stored before has the
@@ -225,6 +228,8 @@ _ADDED_COLUMNS = (
     (11, "run", "error_wants_login INTEGER NOT NULL DEFAULT 0"),
     (12, "message", "assignee TEXT"),
     (12, "ticket", "assignee TEXT"),
+    # An invite: none until a sync reads the mail again (record).
+    (13, "message", "calendar TEXT"),
 )
 
 
@@ -255,6 +260,10 @@ class Mail:
     # for follow-up), as the folder held them when sync read it.
     answered: bool = False
     flagged: bool = False
+    # The text of its text/calendar part, an invite (meetings.py), for a
+    # mail folder's mail that has one; None otherwise, and when its body was
+    # not fetched.
+    calendar: str | None = None
 
     @property
     def thread_id(self) -> str:
@@ -535,7 +544,7 @@ class Store:
         from it as update_flags takes them, which also says when the
         stored mail moves to its folder; and it fills what the
         stored mail lacks because it was stored by an older version: its
-        thread headers, and a head when the stored mail, from a tickets
+        thread headers, its calendar, and a head when the stored mail, from a tickets
         folder, has none, the mail then matched again with it. So reading
         old mail again (sync --rescan) completes it. Returns how many were
         new.
@@ -549,12 +558,12 @@ class Store:
                 c = self.con.execute(
                     "INSERT INTO message (message_id, account, folder, role, sent_at, sender, subject, body_text,"
                     " body_note, head, in_reply_to, refs, thread_id, answered, flagged, kind, ticket_id, title, state,"
-                    " category, rule, tracker, url, section, assignee)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    " category, rule, tracker, url, section, assignee, calendar)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     " ON CONFLICT (message_id) DO NOTHING",
                     (m.message_id, m.account, m.folder, m.role, _utc(m.sent_at), m.sender, m.subject,
                      m.body_text, m.body_note, m.head, m.in_reply_to, " ".join(m.references), m.thread_id,
-                     m.answered, m.flagged, *matched),
+                     m.answered, m.flagged, *matched, m.calendar),
                 )
                 if c.rowcount:
                     new += 1
@@ -565,6 +574,8 @@ class Store:
                         "UPDATE message SET in_reply_to = ?, refs = ?, thread_id = ?"
                         " WHERE message_id = ? AND refs IS NULL",
                         (m.in_reply_to, " ".join(m.references), m.thread_id, m.message_id))
+                    self.con.execute("UPDATE message SET calendar = ? WHERE message_id = ? AND calendar IS NULL",
+                                     (m.calendar, m.message_id))
                     if m.head is not None:
                         touched |= self._add_head(m.message_id, m.head)
             _refold(self.con, touched)
@@ -700,6 +711,15 @@ class Store:
             (kind.value, "" if since is None else _utc(since)),
         )
         return [_mail(r) for r in rows]
+
+    def invites(self) -> list[tuple[datetime, str]]:
+        """(sent_at, calendar) of every stored mail with a Mail.calendar, oldest first, gone mail included.
+
+        Gone mail counts: a mail client may delete an invite once it is answered.
+        """
+        rows = self.con.execute("SELECT sent_at, calendar FROM message WHERE calendar IS NOT NULL"
+                                " ORDER BY sent_at, message_id")
+        return [(_dt(r[0]), r[1]) for r in rows]
 
     def unparsed(self, limit: int) -> tuple[int, list[str]]:
         """(how many mails of tickets folders no rule matched, the subjects of the newest `limit` of them)."""
@@ -962,7 +982,7 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
 def _mail(r: sqlite3.Row) -> Mail:
     return Mail(r["message_id"], r["account"], r["folder"], r["role"], _dt(r["sent_at"]), r["sender"],
                    r["subject"], r["body_text"], r["body_note"], r["head"], r["in_reply_to"],
-                   tuple((r["refs"] or "").split()), bool(r["answered"]), bool(r["flagged"]))
+                   tuple((r["refs"] or "").split()), bool(r["answered"]), bool(r["flagged"]), r["calendar"])
 
 
 def _statements(script: str) -> Iterator[str]:

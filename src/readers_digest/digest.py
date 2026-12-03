@@ -12,6 +12,7 @@ from email.utils import parseaddr
 from itertools import pairwise
 
 from readers_digest.config import Config, DigestSettings
+from readers_digest.meetings import Meeting, meetings_between
 from readers_digest.store import LastRuns, Mail, Snooze, Source, Store, Tag, Ticket
 from readers_digest.teams.chat import Message, Unread, display_title, link, unread
 
@@ -91,6 +92,8 @@ class Digest:
     # Only tickets in focus (in_focus) are in the lists below.
     focus_only: bool
     settings: DigestSettings
+    # The meetings of the local day of `now`, from the invites mail brought (meetings.meetings_between).
+    meetings: list[Meeting]
     # Open tickets in no section with mail within their category's window_days, grouped by state: the
     # states of DigestSettings.state_order in that order, then the others
     # by name, then None (no mail named one yet). Oldest first in each.
@@ -155,7 +158,8 @@ class Section:
 
 
 def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_only: bool = True) -> Digest:
-    """The digest of what `store` holds, as of `now`: tickets new, changed or closed, and mail, at or after `since`.
+    """The digest of what `store` holds, as of `now`: today's meetings; tickets new, changed or closed, and mail,
+    at or after `since`.
 
     With focus_only, a ticket not in_focus is left out of every list; one
     whose category or assignee is not known yet stays in. An
@@ -183,11 +187,13 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         by_conv.setdefault(m.conversation_id, []).append(m)
     teams_unread = unread(convs, msgs)
     unparsed, subjects = store.unparsed(UNPARSED_SHOWN)
+    today = now.astimezone().date()
     return Digest(
         now=now,
         since=since,
         focus_only=focus_only,
         settings=s,
+        meetings=meetings_between(store.invites(), midnight(today), midnight(today + timedelta(days=1))),
         open_by_state=_by_state(open_, s.state_order),
         sections=sections,
         new=[t for t in open_ if t.first_seen >= since],
@@ -339,6 +345,9 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
     out += _banner("Last mail sync", "The data below is from the last successful sync", d.mail_runs, t)
     if d.teams_enabled:
         out += _banner("Last Teams read", "Chats are from the last successful read", d.teams_runs, t)
+    # Only when there are any: invites in mail are not the whole calendar, so "None" would be a claim.
+    if d.meetings:
+        _section(out, "Today", [_meeting_line(m, tz) for m in d.meetings])
 
     out += _open_lines(d)
     for sec in d.sections:
@@ -507,6 +516,25 @@ def sender_name(sender: str) -> str:
     """The display name of a From: header, or its address when it has none, on one line."""
     name, addr = parseaddr(sender)
     return clean(name or addr or sender) or "(no sender)"
+
+
+def meeting_time(m: Meeting, tz: tzinfo | None = None) -> str:
+    """When `m` takes place, as "09:00–09:30" in `tz` (None: the local zone), or "All day"."""
+    if m.all_day:
+        return "All day"
+    return f"{m.start.astimezone(tz):%H:%M}–{m.end.astimezone(tz):%H:%M}"
+
+
+# What the digest says of a Meeting.unexpanded.
+RECURRING_UNEXPANDED = "recurring, check your calendar"
+
+
+def _meeting_line(m: Meeting, tz: tzinfo | None) -> str:
+    parts = [f"{meeting_time(m, tz)} {md(m.summary) or '(no title)'}"]
+    parts += [md(m.organizer)] if m.organizer else []
+    parts += [RECURRING_UNEXPANDED] if m.unexpanded else []
+    parts += [f"[join](<{m.join_url}>)"] if m.join_url else []
+    return "- " + " · ".join(parts)
 
 
 def _section(out: list[str], heading: str, lines: list[str], count: int | None = None) -> None:

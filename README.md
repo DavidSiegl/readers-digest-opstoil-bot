@@ -25,9 +25,9 @@ thing in your mailbox.
 Ticket systems send a mail for every change: created, assigned, commented,
 state changed, reminder. `readers-digest` reads those notifications over
 IMAP, works out from their subjects which tickets are open and what state
-each is in, and writes one short digest: what is open by state, what is new
-or changed state since the previous working day, what has gone quiet, and
-what closed. For a shift handover, `readers-digest show --since` the
+each is in, and writes one short digest: today's meetings, from the
+invites in your mail, then what is open by state, what is new or changed
+state since the previous working day, what has gone quiet, and what closed. For a shift handover, `readers-digest show --since` the
 shift's start lists what happened since then instead.
 
 The rest of your mail and your unread Teams chats go to a model review.
@@ -129,9 +129,10 @@ library of Python 3.12 or later; the tests run on 3.12 alone.
 
 What it keeps: a SQLite database in `~/.local/state/readers-digest/`
 (mode 0600) with the headers of the mail it read, the text of non-ticket
-mail and of chat messages for `retention_days` (default 7), and the first
+mail and of chat messages for `retention_days` (default 7), the first
 2000 characters of each ticket notification's text for as long as it keeps
-the notification.
+the notification, and the calendar part of each invite for as long as it
+keeps the mail.
 
 ## Install
 
@@ -183,6 +184,20 @@ have to write yourself:
   keyring helper). Each folder has a role: a `tickets` folder holds only
   notifications (a filter in your mail client puts them there), a `mail`
   folder holds anything.
+- **Today.** The digest opens with the day's meetings, and the window's
+  Mail page with a Today group, read from the calendar invites in `mail`
+  folders: start and end in your zone, title, organizer and the link to
+  join. A cancellation or a newer version of an invite replaces it; an
+  invite you declined is still listed, since the mail does not say how you
+  answered. Daily and weekly series are worked out day by day; a series of
+  any other rule is listed every day it runs as "recurring, check your
+  calendar". An invite is read with its mail's text, so only from mail
+  younger than `retention_days` when a sync reads it, and kept from then
+  on, even after its text expires or your mail client deletes it, until
+  `prune` removes the mail: a series whose invite came before that is not
+  known. Invites stored before 0.22.0 count once `sync --rescan` reads
+  them again. The section is left out when no meeting is known for the
+  day.
 - **Subject rules.** One `[[rule]]` per kind of notification subject: a
   regular expression with named groups for the ticket's id and, where the
   subject has them, its title, state and category, plus an optional URL

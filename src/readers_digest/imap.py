@@ -20,7 +20,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from email.errors import MessageError
-from email.message import Message
+from email.message import EmailMessage, Message
 from email.utils import parsedate_to_datetime
 
 from readers_digest.config import Account, Folder, Role, Security, SyncSettings
@@ -49,6 +49,11 @@ _Q_WORD = re.compile(rb"=\?[^?\s]+\?[qQ]\?[^?\s]*\?=")
 _LIST_REPLY = re.compile(rb'\(([^)]*)\) (?:"(?:[^"\\]|\\.)*"|NIL) ', re.IGNORECASE)
 # Name attributes of a LIST entry that cannot be examined (RFC 3501, 7.2.2; RFC 5258, 3).
 _NOT_SELECTABLE = {b"\\noselect", b"\\nonexistent"}
+# What reading a message's parts has raised: besides the expected errors, the
+# default policy's header parser has raised IndexError and AttributeError on
+# malformed headers. One odd mail must not stop the sync, so it is kept with a
+# note instead.
+_UNREADABLE = (LookupError, UnicodeError, ValueError, IndexError, AttributeError, MessageError)
 
 
 class SourceError(Exception):
@@ -379,8 +384,9 @@ def _with_bodies(m: imaplib.IMAP4, f: Folder, mails: dict[int, Mail], s: SyncSet
     """`mails`, by UID, each with the text of its body fetched from folder `f`, which `m` has open.
 
     A mail folder's mail gets body_text, cut at max_body_chars, or a
-    body_note saying why it has none; a tickets folder's mail gets the
-    first BODY_HEAD_CHARS characters as its head, or stays without one.
+    body_note saying why it has none, and its calendar when it is an
+    invite; a tickets folder's mail gets the first BODY_HEAD_CHARS
+    characters as its head, or stays without one.
     Raises SourceError as require_ok does.
     """
     out = dict(mails)
@@ -394,17 +400,18 @@ def _with_bodies(m: imaplib.IMAP4, f: Folder, mails: dict[int, Mail], s: SyncSet
     return out
 
 
-def _with_text(mail: Mail, role: Role, text: str | None, note: str | None, max_chars: int) -> Mail:
-    """`mail` of a folder with `role` given its body's `text`, or None and the `note` saying why there is none.
+def _with_text(mail: Mail, role: Role, text: str | None, note: str | None, calendar: str | None,
+               max_chars: int) -> Mail:
+    """`mail` of a folder with `role` given what _body read of it: `text`, or None and the `note` why, and `calendar`.
 
-    As _with_bodies says: body_text cut at `max_chars` and body_note for a
-    mail folder's mail, head for a tickets folder's.
+    As _with_bodies says: body_text cut at `max_chars`, body_note and
+    calendar for a mail folder's mail, head for a tickets folder's.
     """
     if role is Role.TICKETS:
         return mail if not text else replace(mail, head=head(text))
     if text is not None and len(text) > max_chars:
         text = text[:max_chars] + "\n[truncated]"
-    return replace(mail, body_text=text, body_note=note)
+    return replace(mail, body_text=text, body_note=note, calendar=calendar)
 
 
 def _fetch(m: imaplib.IMAP4, uids: list[int], items: str, chunk: int, what: str) -> Iterator[tuple[int, bytes, bytes]]:
@@ -511,27 +518,35 @@ def _headers(raw: bytes, meta: bytes, account: str, f: Folder) -> tuple[Mail | N
                 answered=b"\\answered" in names, flagged=b"\\flagged" in names), ""
 
 
-def _body(raw: bytes) -> tuple[str | None, str | None]:
-    """(text, or None and why not) of a whole message: its text/plain part, or else its HTML part as text.
+def _body(raw: bytes) -> tuple[str | None, str | None, str | None]:
+    """(text, or None and why not, the invite) of a whole message.
 
-    Attachments are never kept.
+    The text is its text/plain part, or else its HTML part as text; the
+    invite is the text of its first text/calendar part, None when it has
+    none or it cannot be read. Other attachments are never kept.
     """
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    calendar = _calendar(msg)
     try:
-        msg = email.message_from_bytes(raw, policy=email.policy.default)
         part = msg.get_body(preferencelist=("plain", "html"))
         if part is None:
-            return None, "no text part"
+            return None, "no text part", calendar
         text = _part_text(part)
-    # Besides the expected errors, the default policy's header parser has
-    # raised IndexError and AttributeError on malformed headers. One odd mail
-    # must not stop the sync, so it is kept with a note instead.
-    except (LookupError, UnicodeError, ValueError, IndexError, AttributeError, MessageError) as e:
-        return None, f"unreadable body: {type(e).__name__}: {e}"
+    except _UNREADABLE as e:
+        return None, f"unreadable body: {type(e).__name__}: {e}", calendar
     # Mail on the wire uses CRLF, and get_content() keeps it.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if part.get_content_subtype() == "html":
         text = html_to_text(text)
-    return text.strip(), None
+    return text.strip(), None, calendar
+
+
+def _calendar(msg: EmailMessage) -> str | None:
+    # The text of the first text/calendar part of `msg`; None when it has none or it cannot be read.
+    try:
+        return next((_part_text(p) for p in msg.walk() if p.get_content_type() == "text/calendar"), None)
+    except _UNREADABLE:
+        return None
 
 
 def _part_text(part: Message) -> str:

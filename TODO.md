@@ -130,3 +130,11 @@ Features a fuller version could have; none is started.
   patterns are the reader's, so nothing stops such an id. Closed by a
   separate `--tracker` option, or by preferring an exact `tracker:id`
   match over a bare id.
+- **A meeting series whose invite is older than `retention_days` is not
+  known.** The invite is the text/calendar part of a mail's body
+  (`imap._body`), and a `mail` folder's body is fetched only within
+  `retention_days` (`imap._fetch_folder`), so a first sync, or a
+  weekly series set up weeks ago, misses it; `prune` drops it with its
+  mail too. Closed by fetching BODYSTRUCTURE for older mail and then only
+  the calendar part of an invite, and by keeping invite mail from `prune`
+  while its series runs.

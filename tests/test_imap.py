@@ -370,6 +370,28 @@ def test_a_mail_over_max_body_bytes_gets_a_note_instead_of_its_body(cfg):
     assert (m.body_text, m.body_note) == (None, f"too large: {len(entry[1])} bytes")
 
 
+INVITE = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nEND:VCALENDAR\r\n"
+# An invite as Exchange sends one: the text, and the invite as a text/calendar alternative.
+INVITE_BODY = ("--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nJoin the standup\r\n"
+               "--b\r\nContent-Type: text/calendar; charset=utf-8; method=REQUEST\r\n\r\n" + INVITE + "--b--\r\n")
+
+
+def test_a_mail_folder_keeps_the_invite_of_a_mail_and_a_tickets_folder_does_not(cfg):
+    entry = msg(1, body=INVITE_BODY, ctype='multipart/alternative; boundary="b"')
+    server = FakeServer({"INBOX": {1: entry}, "Tickets": {1: entry}})
+    got = by_folder(run(server, cfg))
+    [mail], [ticket] = got["INBOX"].mails, got["Tickets"].mails
+    # The line end before the boundary belongs to the boundary (RFC 2046, 5.1.1).
+    assert (mail.body_text, mail.calendar) == ("Join the standup", INVITE.removesuffix("\r\n"))
+    assert ticket.calendar is None
+
+
+def test_a_mail_without_an_invite_has_no_calendar(cfg):
+    server = FakeServer({"INBOX": {1: msg(1)}})
+    [m] = by_folder(run(server, cfg))["INBOX"].mails
+    assert m.calendar is None
+
+
 def test_an_html_only_mail_is_turned_into_text(cfg):
     html = "<html><body><p>Build <b>passed</b>, see <a href='https://example.com'>log</a></p></body></html>"
     server = FakeServer({"INBOX": {1: msg(1, body=html, ctype="text/html")}})
