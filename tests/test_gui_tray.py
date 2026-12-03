@@ -69,8 +69,8 @@ class Bus:
 class Invocation:
     """A D-Bus method call's invocation, keeping what the method returned."""
 
-    def return_value(self, value):
-        self.returned = value
+    def return_value(self, reply):
+        self.returned = reply
 
 
 def layout(tray, t, bus):
