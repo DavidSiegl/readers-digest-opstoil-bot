@@ -51,6 +51,13 @@ Features a fuller version could have; none is started.
   `X-Redmine-Issue-Status`, stay open until `window_days` hides them.
   Closed by rules that can also match named headers, kept for re-matching
   as the body's start is.
+- **Ticket mail in the overlap is downloaded again.** Every sync fetches
+  the whole message (`BODY.PEEK[]`, up to `max_body_bytes`) of each
+  `tickets` folder mail in the last `overlap_days`, even when the store
+  already keeps its head, and `record` then discards it (review 08). A cost,
+  not a wrong result, and the same one `mail` folders pay within
+  `retention_days`. Closed by skipping the body fetch of a mail whose
+  stored row has a head.
 - **One rule cannot cover several GitHub repositories.** Issue numbers
   start again in each repository, but a rule's `tracker` is fixed, so
   issue 12 of two repositories read by one rule fold into one ticket. The
