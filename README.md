@@ -208,6 +208,7 @@ readers-digest show      # prints the digest and writes digest.md
 | `show` | Print the digest and write `digest.md` next to the state db. `--notify` sends a desktop notification for what is new; `--all` ignores focus. |
 | `review` | Send the mail and chats not reviewed yet to `[review] command`, store a tag for each, write `review.md`. |
 | `match SUBJECT` | Say which rule reads a subject and what it reads; exit 1 when none does. |
+| `unparsed` | List the unparsed mail of tickets folders by sender, grouped by the words its subjects start with, largest group first, for writing the rules it lacks. `--days N` looks at the last N days only. |
 | `prune --days N` | Delete what has been quiet for N days, then shrink the db. `--dry-run` only says what would go. |
 | `gui` | Open the window with a tray icon. |
 | `teams-login` | Log in to Teams once, in the tool's own browser profile. |

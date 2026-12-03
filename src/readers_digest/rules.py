@@ -106,11 +106,11 @@ class Rules:
         """What the first rule matching `subject` and `sender` reads from it; None if none does.
 
         `sender` is a From: header as the mail has it ("Name <addr>") or a
-        bare address; a rule's sender pattern sees only its address, lower-case.
+        bare address; a rule's sender pattern sees only address(sender).
         """
-        address = parseaddr(sender)[1].lower() or sender.strip().lower()
+        addr = address(sender)
         for r in self.rules:
-            if r.sender is not None and not r.sender.search(address):
+            if r.sender is not None and not r.sender.search(addr):
                 continue
             m = r.subject.search(subject)
             if m is None or not m["ticket"]:
@@ -126,6 +126,14 @@ class Rules:
                   r.sender and r.sender.flags, r.kind, r.state, r.category, r.url, r.tracker]
                  for r in self.rules]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def address(sender: str) -> str:
+    """The address in `sender`, a From: header ("Name <addr>") or a bare address, lower-case.
+
+    A header in which parseaddr finds no address gives the whole header, stripped and lower-case.
+    """
+    return parseaddr(sender)[1].lower() or sender.strip().lower()
 
 
 def _check_url(rule: str, url: str, subject: re.Pattern[str]) -> None:

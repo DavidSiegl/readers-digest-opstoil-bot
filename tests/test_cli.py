@@ -36,6 +36,29 @@ def test_match_exits_1_when_no_rule_reads_the_subject(home, capsys):
     assert capsys.readouterr().out.startswith("no rule matches")
 
 
+def test_unparsed_prints_groups_largest_first_with_two_examples(home, cfg, capsys):
+    now = datetime.now(UTC)
+    with Store(home / "db" / "state.db", cfg.rules) as s:
+        s.record([mail(f"Incident INC-{i}: printer", now - timedelta(days=i), sender="desk@x.example")
+                  for i in range(1, 4)] + [mail("Weekly report", now - timedelta(days=9))])
+    assert main(home, "unparsed") == 0
+    assert capsys.readouterr().out == (
+        "desk@x.example: 3 mails\n"
+        "  3  Incident\n"
+        "       Incident INC-1: printer\n"
+        "       Incident INC-2: printer\n"
+        "t@example.com: 1 mail\n"
+        "  1  Weekly report\n"
+        "       Weekly report\n")
+    assert main(home, "unparsed", "--days", "5") == 0
+    assert "Weekly" not in capsys.readouterr().out
+    assert main(home, "unparsed", "--days", "1") == 0
+    assert capsys.readouterr().out == "no unparsed mail in the last 1 day\n"
+    for days in ("0", "-3", "x"):
+        with pytest.raises(SystemExit):
+            main(home, "unparsed", "--days", days)
+
+
 def test_a_missing_config_exits_1(home, capsys):
     assert cli.main(["--config", str(home / "nope.toml"), "match", "x"]) == 1
     assert "no such file" in capsys.readouterr().err

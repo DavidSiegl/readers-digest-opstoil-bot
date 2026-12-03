@@ -180,7 +180,8 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
         out.append(f"Not shown: {d.hidden} open ticket{'s' if d.hidden != 1 else ''} with no mail in the last "
                    f"{d.settings.window_days} days")
     if d.unparsed_subjects:
-        out += ["", "Newest unparsed subjects (a rule may be missing; try `readers-digest match`):", ""]
+        out += ["", "Newest unparsed subjects (a rule may be missing; `readers-digest unparsed` groups them all,"
+                " `readers-digest match` tries a rule):", ""]
         out += [f"- {md(s) or '(no subject)'}" for s in d.unparsed_subjects]
     out.append("")
     return "\n".join(out)
@@ -294,12 +295,17 @@ def age(delta: timedelta) -> str:
 
 
 def clean(s: str) -> str:
-    """`s` on one line, runs of whitespace collapsed.
+    """`s` on one line, runs of whitespace and control characters collapsed to one space.
 
     Subjects, names and messages are written by other people: nothing in
-    one may break the one-item-per-line layout.
+    one may break the one-item-per-line layout, nor reach a terminal as an
+    escape sequence (ESC, BEL and the other C0 and C1 controls).
     """
-    return " ".join(s.split())
+    return " ".join(s.translate(_CONTROLS).split())
+
+
+# Every C0 and C1 control character, and DEL, mapped to a space.
+_CONTROLS = dict.fromkeys([*range(0x20), *range(0x7F, 0xA0)], " ")
 
 
 def md(s: str) -> str:

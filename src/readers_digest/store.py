@@ -406,9 +406,16 @@ class Store:
 
     def mail(self, since: datetime) -> list[Mail]:
         """Mail of `mail` folders that no rule matched, sent at or after `since`, newest first."""
+        return self._of_kind(Kind.MAIL, since)
+
+    def unparsed_mail(self, since: datetime | None = None) -> list[Mail]:
+        """Mail of tickets folders that no rule matched, sent at or after `since` (all when None), newest first."""
+        return self._of_kind(Kind.UNPARSED, since)
+
+    def _of_kind(self, kind: Kind, since: datetime | None) -> list[Mail]:
         rows = self.con.execute(
             "SELECT * FROM message WHERE kind = ? AND sent_at >= ? ORDER BY sent_at DESC, message_id",
-            (Kind.MAIL.value, _utc(since)),
+            (kind.value, "" if since is None else _utc(since)),
         )
         return [_mail(r) for r in rows]
 
