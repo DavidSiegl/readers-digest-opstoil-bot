@@ -15,8 +15,9 @@
 # second's new run fails CI's Version check, so it never merges to go unreleased. A pull
 # request that conflicts with main fails the run and waits for a human.
 #
-# GitHub runs this from main's copy for workflow_run events, so a pull request cannot change
-# these rules for itself. It acts only on a Gate run of this repository's.
+# GitHub runs this from main's copy for status events, so a pull request cannot change
+# these rules for itself. It trusts a success only from Jenkins's GitHub App
+# (davidsiegl-jenkins[bot]), which the agents' own token cannot post as.
 #
 # It acts with AUTOMERGE_TOKEN, a fine-grained personal access token of the repository's
 # owner limited to this repository, with contents, pull requests and workflows read and
@@ -28,17 +29,16 @@
 name: Auto-merge
 
 on:
-  workflow_run:
-    workflows: [Gate]
-    types: [completed]
+  status
 
 permissions: {}
 
 jobs:
   merge:
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'pull_request'
+      github.event.state == 'success' &&
+      github.event.context == 'continuous-integration/jenkins/pr-head' &&
+      github.event.sender.login == 'davidsiegl-jenkins[bot]'
     runs-on: ubuntu-latest
     # No concurrency group: one would cancel a queued run when a third arrives, leaving a
     # passed pull request unmerged. gh pr merge --match-head-commit makes parallel runs safe.
@@ -47,7 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          SHA: ${{ github.event.sha }}
         run: |
           # 1 when a pull request may have passed but was neither merged nor updated: a call failed.
           failed=0

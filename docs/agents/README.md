@@ -40,10 +40,11 @@ change to docs alone (`docs/` and top-level Markdown) runs the gate's linters an
 
 ## CI and merging
 
-The Gate workflow (`.github/workflows/gate.yml`) runs `scripts/gate` from the merge base on every pull request into
-`main`, as the check `gate`.
-It also runs on each push to `main`, one at a time, judging everything since the last run there that passed; with
-none, since the release before that push, or the whole tree before the first release.
+Jenkins builds every pull request and `main` with the `Jenkinsfile`, running `scripts/gate` over a pull request since
+its merge base and over `main` since its last successful build, and reports `continuous-integration/jenkins/pr-head`
+on each pull request through its GitHub App.
+A build of `main` with no earlier success to start from judges everything since the release before its commit, or the
+whole tree before the first release.
 
 Once that passes on a pull request's head commit, `.github/workflows/automerge.yml` merges it into `main` with a merge
 commit and deletes its branch: opening a pull request is handing it over. To keep one for a human, open it as a draft
@@ -55,14 +56,13 @@ auto-merge, which merges `main` into its branch, so pull before pushing more to 
 ## Releases
 
 A merge into `main` releases the version as GitHub release `v<version>`, with whatever `scripts/package` leaves in
-`dist/release/`, if that release doesn't exist yet (`scripts/release publish`, run by the Gate workflow's release
-job once the gate passes on `main`).
+`dist/release/`, if that release doesn't exist yet (`scripts/release publish`, run by Jenkins's Release stage).
 The version is read from the first of `pyproject.toml`, `Cargo.toml`, `package.json` or `VERSION` that holds one
 (`scripts/release`'s header). So a change reaches users only if it raises the version.
 
 - Every change to a released path raises the version in the same pull request, and every spec or ticket for one lists
   the bump and its level as an acceptance criterion: `patch` for a fix, `minor` for a new feature or flag, `major` for
-  a change that breaks what users rely on. The Gate workflow fails a pull request that doesn't.
+  a change that breaks what users rely on. Jenkins's Version stage fails a pull request that doesn't.
   Auto-merge brings a pull request that is behind `main` up to date first, so the check runs again against `main` as
   it is when merging.
 - While the version is 0.x, a breaking change bumps `minor`: `major` would make it 1.0.0, a deliberate release
