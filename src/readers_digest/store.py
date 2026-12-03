@@ -31,7 +31,8 @@ from readers_digest.teams.chat import Conversation, Message
 
 SCHEMA = """
 -- Every mail a sync read, once, by Message-ID: a mail in two folders is kept
--- as the first one read. kind to url are what the rules made of the subject
+-- as the first one read, until it is gone from that one (Store.update_flags
+-- says where it goes then). kind to url are what the rules made of the subject
 -- and head (rules.Match), all NULL but kind when no rule matched. body_text
 -- is NULL when the text was not fetched or has expired; body_note then says
 -- why, unless the mail is in a tickets folder, whose text is never kept.
@@ -429,9 +430,9 @@ class Store:
         """Store the mails not stored yet, refold the tickets they are about, and move `cursor`, atomically.
 
         A mail whose Message-ID is stored already is not stored again,
-        whatever folder it is in: only its flags (answered, flagged) are
-        taken from it, being what the mail has now, when it is in the
-        folder the mail was stored from; and it fills what the
+        whatever folder it is in: its flags (answered, flagged) are taken
+        from it as update_flags takes them, which also says when the
+        stored mail moves to its folder; and it fills what the
         stored mail lacks because it was stored by an older version: its
         thread headers, and a head when the stored mail, from a tickets
         folder, has none, the mail then matched again with it. So reading
