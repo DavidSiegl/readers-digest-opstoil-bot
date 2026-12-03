@@ -126,7 +126,8 @@ def summary(v: View) -> str:
 def _actions(d: Digest) -> frozenset[str]:
     """New tickets, each new reminder, mail threads for the reader (mail_group 0), unread Teams chats, failed reads.
 
-    A mail thread's action names its latest mail too, so each new mail in it is a new action.
+    A mail thread's action names its latest mail too, so a mail that becomes its latest is a new action;
+    one read late, dated before the latest, is not.
     """
     out = {x.key for x in d.new}
     out.update(f"reminders {x.key} {x.reminders}" for _, xs in d.open_by_state for x in xs if x.reminders)
@@ -285,4 +286,6 @@ def _footer(d: Digest, t) -> str:
     parts.append(f"{d.unparsed} unparsed")
     if d.hidden:
         parts.append(f"{d.hidden} quiet ticket{'s' if d.hidden > 1 else ''} not shown")
+    if d.snoozed:
+        parts.append(f"{d.snoozed} snoozed")
     return " · ".join(parts)

@@ -18,9 +18,9 @@ from readers_digest import config as config_
 from readers_digest import review as review_
 from readers_digest import unparsed as unparsed_
 from readers_digest.config import Config, ConfigError
-from readers_digest.digest import collect, format_digest, previous_working_day
+from readers_digest.digest import collect, format_digest, md, previous_working_day
 from readers_digest.imap import SourceError
-from readers_digest.store import Source, Store, default_path
+from readers_digest.store import Source, Store, Ticket, default_path
 from readers_digest.teams import commands as teams_cmds
 
 # How long a sync waits for another one (the timer's, or the window's) to end.
@@ -86,6 +86,17 @@ def main(argv: list[str] | None = None) -> int:
                     help="at least [sync] backfill_days, or sync --rescan would store it again")
     pr.add_argument("--dry-run", action="store_true", help="only say what would be deleted")
 
+    ticket_help = "its id as the digest shows it, or TRACKER:ID where two trackers have that id"
+    sn = sub.add_parser("snooze", help="leave an open ticket out of the digest, the window and the notifier until a"
+                                       " date or for good; a mail that changes its state ends the snooze")
+    sn.add_argument("ticket", metavar="TICKET", help=ticket_help)
+    until = sn.add_mutually_exclusive_group(required=True)
+    until.add_argument("--until", type=_timestamp, metavar="DATE",
+                       help="ISO 8601 date or time it comes back at; without a zone it is local time")
+    until.add_argument("--for-good", action="store_true", help="until its state changes or it is unsnoozed")
+    un = sub.add_parser("unsnooze", help="end a ticket's snooze")
+    un.add_argument("ticket", metavar="TICKET", help=ticket_help)
+
     g = sub.add_parser("gui", help="open the digest in a window with a tray icon (needs PyGObject, GTK 4 and"
                                    " libadwaita)")
     g.add_argument("--hidden", action="store_true", help="start in the tray, e.g. at login")
@@ -141,6 +152,10 @@ def _store_command(args: argparse.Namespace, cfg: Config, db: Path, store: Store
                        lambda: review(store, cfg, db.parent / "review.md", args.since, args.quiet))
     if args.command == "unparsed":
         return unparsed(store, args.days, args.suggest)
+    if args.command == "snooze":
+        return snooze(store, cfg, args.ticket, args.until)
+    if args.command == "unsnooze":
+        return unsnooze(store, args.ticket)
     return prune(store, args.days, args.dry_run)
 
 
@@ -319,6 +334,60 @@ def unparsed(store: Store, days: int | None, suggest: bool = False) -> int:
     else:
         print("no unparsed mail" + ("" if days is None else f" in the last {days} day{'s' if days != 1 else ''}"))
     return EXIT_OK
+
+
+def snooze(store: Store, cfg: Config, name: str, until: datetime | None) -> int:
+    """Snooze the open ticket `name` names (see _ticket_named) until `until`, None for good; an exit status.
+
+    EXIT_FAILED when `name` names no one ticket, the ticket is closed (the
+    digest lists closed tickets snoozed or not), or `until` is not in the future.
+    """
+    if until is not None and until <= _now():
+        print(f"readers-digest: --until {until.isoformat(timespec='minutes')} is not in the future", file=sys.stderr)
+        return EXIT_FAILED
+    t = _ticket_named(store, name)
+    if t is None:
+        return EXIT_FAILED
+    if cfg.digest.is_closed(t.state):
+        print(f"readers-digest: {_name(t)} is closed; only an open ticket can be snoozed", file=sys.stderr)
+        return EXIT_FAILED
+    store.snooze(t, until)
+    when = "for good" if until is None else f"until {until.astimezone().strftime('%Y-%m-%d %H:%M')}"
+    print(f"snoozed {_name(t)} {when}, or until a mail changes its state")
+    return EXIT_OK
+
+
+def unsnooze(store: Store, name: str) -> int:
+    """End the snooze of the ticket `name` names (see _ticket_named); EXIT_FAILED when it names no one ticket."""
+    t = _ticket_named(store, name)
+    if t is None:
+        return EXIT_FAILED
+    print(f"unsnoozed {_name(t)}" if store.unsnooze(t) else f"{_name(t)} was not snoozed")
+    return EXIT_OK
+
+
+def _ticket_named(store: Store, name: str) -> Ticket | None:
+    """The stored ticket whose id is `name`, or whose tracker and id are `name` as TRACKER:ID.
+
+    The id may also be given as the digest prints it, Markdown escaped (digest.md).
+
+    None, having said why on stderr, when no ticket or several do: several
+    are listed as TRACKER:ID, for the reader to name one.
+    """
+    found = [t for t in store.tickets() if name in (t.id, md(t.id), f"{t.tracker}:{t.id}", f"{t.tracker}:{md(t.id)}")]
+    if len(found) == 1:
+        return found[0]
+    if found:
+        print(f"readers-digest: {name} names {len(found)} tickets; name one of"
+              f" {', '.join(f'{t.tracker}:{t.id}' for t in found)}", file=sys.stderr)
+    else:
+        print(f"readers-digest: no ticket {name} in the state db", file=sys.stderr)
+    return None
+
+
+def _name(t: Ticket) -> str:
+    """`t` as the reader names it: its id, with its tracker before it when it has one."""
+    return f"{t.tracker}:{t.id}" if t.tracker else t.id
 
 
 def prune(store: Store, days: int, dry_run: bool) -> int:

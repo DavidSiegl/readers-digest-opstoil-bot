@@ -108,6 +108,9 @@ class Digest:
     closed: list[Ticket]
     # How many open tickets are left out for having no mail within their category's window_days.
     hidden: int
+    # How many open tickets are left out of every list above because a snooze of theirs is in force
+    # (store.Snooze.holds); these are not counted in `hidden`.
+    snoozed: int
     # (account, folder, the threads of its unmatched mail sent at or after
     # `since`, as threads() orders them), for every `mail` folder in config
     # order, empty ones included.
@@ -134,11 +137,15 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
     """The digest of what `store` holds, as of `now`: tickets new, changed or closed, and mail, at or after `since`.
 
     With focus_only, a ticket whose category DigestSettings.focus does not
-    find is left out of every list; one with no category yet stays in.
+    find is left out of every list; one with no category yet stays in. An
+    open ticket whose snooze holds at `now` is left out of every list too;
+    a closed one is listed whether snoozed or not.
     """
     s = cfg.digest
     tickets = [t for t in store.tickets() if not focus_only or in_focus(t, s)]
-    all_open = [t for t in tickets if not s.is_closed(t.state)]
+    snoozes = store.snoozes()
+    unclosed = [t for t in tickets if not s.is_closed(t.state)]
+    all_open = [t for t in unclosed if t.key not in snoozes or not snoozes[t.key].holds(t, now)]
     open_ = [t for t in all_open if now - t.last_seen <= timedelta(days=s.window_days.of(t.category))]
     closed = sorted((t for t in tickets if s.is_closed(t.state) and closed_at(t) >= since),
                     key=lambda t: (closed_at(t), t.id, t.tracker))
@@ -162,6 +169,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
                      key=lambda t: (t.last_seen, t.id, t.tracker)),
         closed=closed,
         hidden=len(all_open) - len(open_),
+        snoozed=len(unclosed) - len(all_open),
         mail=[(a, f, [x for x in mail_threads if (x.latest.account, x.latest.folder) == (a, f)])
               for a, f in cfg.mailboxes()],
         tags=current_tags(store, mail_threads),
@@ -194,6 +202,14 @@ def _stale_line(x: Ticket, d: Digest) -> str:
     line = f"{_short_line(x, d)} · last mail {age(d.now - x.last_seen)} ago"
     days = stale_days_shown(x, d.settings)
     return line + (f" · stale after {days}" if days else "")
+
+
+def _footer_line(d: Digest, t: Callable[[datetime], str]) -> str:
+    last_ok = t(d.mail_runs.last_ok_at) if d.mail_runs.last_ok_at else "never"
+    footer = f"Last successful sync: {last_ok} · Unparsed subjects: {d.unparsed}"
+    if d.teams_enabled and d.teams_runs.last_ok_at:
+        footer += f" · Last Teams read: {t(d.teams_runs.last_ok_at)}"
+    return footer + (f" · {d.snoozed} snoozed" if d.snoozed else "")
 
 
 def _hidden_line(d: Digest) -> str:
@@ -267,11 +283,7 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
     if d.teams_enabled and d.teams_runs.last_ok_at:
         _section(out, "Unread in Teams", [_unread_line(u, d, t) for u in d.teams_unread])
 
-    last_ok = t(d.mail_runs.last_ok_at) if d.mail_runs.last_ok_at else "never"
-    footer = f"Last successful sync: {last_ok} · Unparsed subjects: {d.unparsed}"
-    if d.teams_enabled and d.teams_runs.last_ok_at:
-        footer += f" · Last Teams read: {t(d.teams_runs.last_ok_at)}"
-    out += ["---", "", footer]
+    out += ["---", "", _footer_line(d, t)]
     if d.hidden:
         out.append(_hidden_line(d))
     if d.unparsed_subjects:
