@@ -451,9 +451,7 @@ class Store:
                     new += 1
                     touched |= _ticket_keys((matched.tracker, matched.ticket_id))
                 else:
-                    self.con.execute("UPDATE message SET answered = ?, flagged = ?"
-                                     " WHERE message_id = ? AND account = ? AND folder = ?",
-                                     (m.answered, m.flagged, m.message_id, m.account, m.folder))
+                    self._update_flags(m)
                     self.con.execute(
                         "UPDATE message SET in_reply_to = ?, refs = ?, thread_id = ?"
                         " WHERE message_id = ? AND refs IS NULL",
@@ -469,6 +467,21 @@ class Store:
                     (cursor.account, cursor.folder, cursor.uidvalidity, cursor.last_uid),
                 )
         return new
+
+    def update_flags(self, mails: Iterable[Mail]) -> None:
+        """Give each stored mail of `mails` the flags (answered, flagged) it has there, atomically.
+
+        Only a mail read in the folder it was stored from counts: a copy
+        elsewhere has flags of its own. Stores no mail that is not stored.
+        """
+        with self._transaction():
+            for m in mails:
+                self._update_flags(m)
+
+    def _update_flags(self, m: Mail) -> None:
+        self.con.execute("UPDATE message SET answered = ?, flagged = ?"
+                         " WHERE message_id = ? AND account = ? AND folder = ?",
+                         (m.answered, m.flagged, m.message_id, m.account, m.folder))
 
     def _add_head(self, message_id: str, head: str) -> set[tuple[str, str]]:
         """Give stored message `message_id`, stored from a tickets folder, `head` if it has none; match it again.

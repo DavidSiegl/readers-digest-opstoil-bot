@@ -86,7 +86,7 @@ def test_mail_page_splits_by_tag_and_folds_noise(store):
     assert "mail <a@x>" in v.actions
 
 
-def test_mail_answered_in_another_client_drops_from_for_you_after_the_next_sync(store):
+def test_mail_read_again_as_answered_leaves_for_you_and_flagged_mail_joins_it(store):
     asked = _mail("<a@x>", "Please review", NOW - timedelta(hours=3), "INBOX", "can you look?")
     fyi = _mail("<b@x>", "Newsletter", NOW - timedelta(hours=2), "INBOX", "news")
     store.record([asked, fyi])

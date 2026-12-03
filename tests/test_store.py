@@ -37,6 +37,14 @@ def test_record_keeps_the_flags_a_stored_mail_has_now(store):
     assert [(x.answered, x.flagged) for x in store.mail(at(1))] == [(True, False)]
 
 
+def test_update_flags_changes_only_stored_mail_in_its_own_folder(store):
+    m = mail("Lunch?", at(1), "<1@x>", folder="INBOX")
+    store.record([m])
+    store.update_flags([replace(m, answered=True), replace(m, folder="Archive", flagged=True),
+                        mail("Other", at(1), "<2@x>", folder="INBOX")])
+    assert [(x.message_id, x.answered, x.flagged) for x in store.mail(at(1))] == [("<1@x>", True, False)]
+
+
 def test_record_dedups_by_message_id_and_moves_the_cursor(store):
     m = mail("[OPS-1] Disk full", at(1))
     assert store.record([m], Cursor("work", "Tickets", 7, 42)) == 1

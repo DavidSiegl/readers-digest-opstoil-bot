@@ -176,6 +176,7 @@ def sync(store: Store, cfg: Config, rescan: bool = False) -> int:
                     failures.append(f"{r.account}/{r.folder}: {r.failure}")
                     continue
                 new = store.record(r.mails, r.cursor)
+                store.update_flags(r.flags_only)
                 for why in r.skipped:
                     print(f"readers-digest: skipped {why}", file=sys.stderr)
                 how = f"backfill of {cfg.sync.backfill_days} days" if r.backfilled else "incremental"

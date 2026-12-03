@@ -366,14 +366,25 @@ def test_answered_and_flagged_are_read_from_the_flags(cfg):
     assert [(m.answered, m.flagged) for m in mails] == [(True, False), (False, True), (False, False)]
 
 
-def test_a_mail_folder_reads_again_since_flags_since_when_that_reaches_further_than_the_overlap(cfg):
+def test_a_mail_folder_reads_the_flags_of_its_older_mail_since_a_day_before_flags_since(cfg):
+    o = cfg.sync.overlap_days
+    inbox = {1: msg(o + 4, mid="<old@x>"), 2: msg(o + 3, mid="<reach@x>"), 3: msg(o, mid="<overlap@x>")}
+    server = FakeServer({"INBOX": inbox, "Tickets": {1: msg(o + 3, mid="<t@x>")}}, flags={("INBOX", 2): "\\Answered"})
+    cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
+    # A day's margin: SINCE compares INTERNALDATE's date in the server's zone, not the reader's.
+    r = by_folder(run(server, cfg, cursors, flags_since=TODAY - timedelta(days=o + 2)))
+    assert [c for c in searches(server) if "SINCE" in c] == [
+        f"UID SEARCH SINCE {imap_date(o)}", f"UID SEARCH SINCE {imap_date(o)}", f"UID SEARCH SINCE {imap_date(o + 3)}"]
+    assert [m.message_id for m in r["INBOX"].mails] == ["<overlap@x>"]
+    assert [(m.message_id, m.answered, m.body_text) for m in r["INBOX"].flags_only] == [("<reach@x>", True, None)]
+    assert fetched(server, imap.BODY_ITEMS)[-1] == "3"
+    assert r["Tickets"].flags_only == [] and r["INBOX"].cursor == Cursor("work", "INBOX", 7, 5)
+
+
+def test_flags_since_within_the_overlap_adds_no_search(cfg):
     server = FakeServer()
     cursors = {f: Cursor("work", f, 7, 5) for f in ("Tickets", "INBOX")}
-    run(server, cfg, cursors, flags_since=TODAY - timedelta(days=cfg.sync.overlap_days + 2))
-    assert [c for c in searches(server) if "SINCE" in c] == [f"UID SEARCH SINCE {imap_date(cfg.sync.overlap_days)}",
-                                                             f"UID SEARCH SINCE {imap_date(cfg.sync.overlap_days + 2)}"]
-    server = FakeServer()
-    run(server, cfg, cursors, flags_since=TODAY)
+    run(server, cfg, cursors, flags_since=TODAY - timedelta(days=cfg.sync.overlap_days - 1))
     assert [c for c in searches(server) if "SINCE" in c] == [f"UID SEARCH SINCE {imap_date(cfg.sync.overlap_days)}"] * 2
 
 

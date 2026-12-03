@@ -1,5 +1,6 @@
 import importlib.util
 import os
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -195,14 +196,31 @@ def test_sync_stores_the_folders_it_read_and_reports_the_one_it_could_not(store,
     from readers_digest import imap
     from readers_digest.store import Cursor, Source
 
-    ok = imap.FolderResult("work", "INBOX", [mail("Hi", at(3), folder="INBOX")], Cursor("work", "INBOX", 7, 1), False)
+    old = mail("Earlier", at(1), "<e@x>", folder="INBOX")
+    store.record([old])
+    ok = imap.FolderResult("work", "INBOX", [mail("Hi", at(3), folder="INBOX")], Cursor("work", "INBOX", 7, 1), False,
+                           flags_only=[replace(old, answered=True)])
     bad = imap.FolderResult("work", "Tickets", [], None, False, failure="IMAP: EXAMINE Tickets: NO gone")
     monkeypatch.setattr(imap, "read_password", lambda c: "pw")
     monkeypatch.setattr(imap, "fetch", lambda *a, **k: [bad, ok])
     assert cli.sync(store, cfg) == 1
     assert store.cursor("work", "INBOX") == Cursor("work", "INBOX", 7, 1)
+    assert [m.answered for m in store.mail(at(1)) if m.message_id == "<e@x>"] == [True]
     assert "work/Tickets: IMAP: EXAMINE Tickets: NO gone" in store.last_runs(Source.MAIL).last_error
     assert "work/Tickets" in capsys.readouterr().err
+
+
+def test_sync_reads_flags_since_the_previous_working_day(store, cfg, monkeypatch):
+    from readers_digest import imap
+
+    calls = []
+    monkeypatch.setattr(imap, "read_password", lambda c: "pw")
+    monkeypatch.setattr(imap, "fetch", lambda a, pw, cursors, today, flags_since, s: calls.append((today, flags_since))
+                        or [])
+    assert cli.sync(store, cfg) == 0
+    [(today, flags_since)] = calls
+    between = [flags_since + timedelta(days=n) for n in range(1, (today - flags_since).days)]
+    assert flags_since < today and flags_since.weekday() < 5 and all(d.weekday() >= 5 for d in between)
 
 
 def test_write_private_replaces_the_file_owner_only_even_under_an_open_umask(tmp_path):
