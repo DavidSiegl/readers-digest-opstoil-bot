@@ -181,15 +181,7 @@ def sync(store: Store, cfg: Config, rescan: bool = False) -> int:
                 if r.failure is not None:
                     failures.append(f"{r.account}/{r.folder}: {r.failure}")
                     continue
-                new = store.record(r.mails, r.cursor)
-                store.update_flags(r.flags_only)
-                if r.complete_since is not None:
-                    store.mark_gone(r.account, r.folder, r.complete_since,
-                                    [m.message_id for m in r.mails + r.flags_only])
-                for why in r.skipped:
-                    print(f"readers-digest: skipped {why}", file=sys.stderr)
-                how = f"backfill of {cfg.sync.backfill_days} days" if r.backfilled else "incremental"
-                print(f"{r.account}/{r.folder}: {new} new ({len(r.mails)} read, {how}, {len(r.skipped)} skipped)")
+                _record_folder(store, r, cfg.sync.backfill_days)
     except Exception as e:
         # Not a source failure, so it surfaces with its traceback, but the
         # digest still learns that this sync did not happen.
@@ -203,6 +195,18 @@ def sync(store: Store, cfg: Config, rescan: bool = False) -> int:
     store.mark_ok(Source.MAIL, now)
     return EXIT_OK
 
+
+
+def _record_folder(store: Store, r: imap.FolderResult, backfill_days: int) -> None:
+    """Store what sync read of one folder, `r`, which did not fail, and say what it was on stdout and stderr."""
+    new = store.record(r.mails, r.cursor)
+    store.update_flags(r.flags_only)
+    if r.complete_since is not None:
+        store.mark_gone(r.account, r.folder, r.complete_since, [m.message_id for m in r.mails + r.flags_only])
+    for why in r.skipped:
+        print(f"readers-digest: skipped {why}", file=sys.stderr)
+    how = f"backfill of {backfill_days} days" if r.backfilled else "incremental"
+    print(f"{r.account}/{r.folder}: {new} new ({len(r.mails)} read, {how}, {len(r.skipped)} skipped)")
 
 def show(store: Store, cfg: Config, out: Path, since: datetime | None, focus_only: bool, notify_: bool,
          quiet: bool) -> int:
