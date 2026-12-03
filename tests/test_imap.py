@@ -4,12 +4,13 @@ Every fetch in these tests also checks that only read-only commands went out
 and that the session ended with LOGOUT (see `run`).
 """
 
+import email
 import imaplib
 import re
 import subprocess
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from email.utils import format_datetime
+from email.utils import format_datetime, parsedate_to_datetime
 
 import pytest
 
@@ -46,6 +47,12 @@ def msg(days_ago: int, subject: str = "hi", **kw) -> tuple[date, bytes]:
     """A mailbox entry (internal date, raw message) sent `days_ago` days before TODAY at 10:00 UTC."""
     sent = datetime.combine(TODAY - timedelta(days=days_ago), datetime.min.time(), UTC).replace(hour=10)
     return sent.date(), raw_mail(subject, sent, **kw)
+
+
+def sent_date(raw: bytes) -> date:
+    """The date a raw message's Date header names, in the header's own zone."""
+    head = email.message_from_bytes(raw)
+    return parsedate_to_datetime(head["Date"]).date()
 
 
 def unquote(s: str) -> str:
@@ -139,17 +146,38 @@ class FakeServer:
         return [*(f'LIST (\\HasNoChildren) "/" {q}' for q in quoted), "OK LIST completed"]
 
     def _uid_search(self, cmd):
-        _, _, key, arg = cmd.split(" ")
-        if key == "UID":
-            lo = int(arg.split(":")[0])
-            hits = [u for u in self.messages if u >= lo]
-            if not hits and self.messages:
-                hits = [max(self.messages)]  # RFC 3501: "*" is the highest UID, even below lo
-        else:
-            d, mon, y = arg.split("-")
-            since = date(int(y), MONTHS.index(mon) + 1, int(d))
-            hits = [u for u, (when, _) in self.messages.items() if when >= since]
+        tokens = cmd.split(" ")[2:]
+        keys = []
+        while tokens:
+            keys.append(self._search_key(tokens))
+        hits = [u for u in self.messages if all(k(u) for k in keys)]
+        lo = [int(t.split(":")[0]) for t in cmd.split(" ")[2:] if ":" in t]
+        if lo and not hits and self.messages and keys == [keys[0]]:
+            hits = [max(self.messages)]  # RFC 3501: "*" is the highest UID, even below lo
         return [("SEARCH " + " ".join(map(str, sorted(hits)))).rstrip(), "OK SEARCH completed"]
+
+    def _search_key(self, tokens):
+        """The search key `tokens` starts with, taken off it, as a predicate on a UID of the open folder."""
+        key = tokens.pop(0)
+        if key == "OR":
+            a, b = self._search_key(tokens), self._search_key(tokens)
+            return lambda u: a(u) or b(u)
+        if key == "NOT":
+            a = self._search_key(tokens)
+            return lambda u: not a(u)
+        if key == "DELETED":
+            return lambda u: "\\deleted" in self.flags.get((self.folder, u), "").lower()
+        if key == "UID":
+            lo = int(tokens.pop(0).split(":")[0])
+            return lambda u: u >= lo
+        d, mon, y = tokens.pop(0).split("-")
+        since = date(int(y), MONTHS.index(mon) + 1, int(d))
+        if key == "SINCE":
+            return lambda u: self.messages[u][0] >= since
+        if key == "SENTSINCE":
+            # The Date header's own date, its time and zone disregarded (RFC 3501, 6.4.4).
+            return lambda u: sent_date(self.messages[u][1]) >= since
+        raise AssertionError(f"unexpected search key {key}")
 
     def _uid_fetch(self, cmd):
         _, _, uid_set, items = cmd.split(" ", 3)
