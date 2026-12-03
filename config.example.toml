@@ -71,6 +71,12 @@ tracker = "jira"
 state = "Open"
 url = "https://jira.example.com/browse/{ticket}"
 
+# Jira Data Center (not Cloud) has pages to assign and comment on an issue
+# by its key; a rule's actions link to them from the digest and the window:
+# [rule.actions]
+# Assign = "https://jira.example.com/secure/AssignIssue!default.jspa?key={ticket}"
+# Comment = "https://jira.example.com/secure/AddComment!default.jspa?key={ticket}"
+
 [[rule]]
 name = "jira-batched"
 subject = '^\[JIRA\] Updates for (?P<ticket>(?P<category>[A-Z][A-Z0-9]+)-\d+): (?P<title>.+)$'
@@ -110,6 +116,19 @@ subject = '^Request #(?P<ticket>\d+) \((?P<title>.*)\): (?P<state>.+)$'
 sender = '@helpdesk\.example\.com$'
 category = "Helpdesk"
 url = "https://helpdesk.example.com/requests/{ticket}"
+
+# Request Tracker: "[rt.example.com #48213] Printer jammed". Its subjects
+# carry the ticket's id, which is all its take, reply and resolve pages need
+# (taking asks once to confirm, as RT guards it against forged links).
+# [[rule]]
+# name = "rt"
+# tracker = "rt"
+# subject = '^\[rt\.example\.com #(?P<ticket>\d+)\] (?P<title>.+)$'
+# url = "https://rt.example.com/Ticket/Display.html?id={ticket}"
+# [rule.actions]
+# Take = "https://rt.example.com/Ticket/Display.html?id={ticket}&Action=Take"
+# Reply = "https://rt.example.com/Ticket/Update.html?id={ticket}&Action=Respond"
+# Resolve = "https://rt.example.com/Ticket/Update.html?id={ticket}&Action=Comment&DefaultStatus=resolved"
 
 # Alertmanager mail: "[FIRING:2] HighCPU" opens alert HighCPU, "[RESOLVED] HighCPU"
 # closes it (closed_states). Its alerts get a section of their own.

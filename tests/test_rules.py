@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from readers_digest.rules import Kind, Rule, Rules
+from readers_digest.rules import Action, Kind, Rule, Rules
 
 
 def rule(name="r", pattern=r"^\[(?P<ticket>T-\d+)\] (?P<title>.*)$", **kw):
@@ -90,11 +90,36 @@ def test_a_url_may_name_only_groups_of_the_subject_and_must_name_the_ticket(url,
         Rules([rule(url=url)])
 
 
+RT = r"^Request #(?P<ticket>\d+) \((?P<queue>\w*)\)"
+
+
+def test_actions_fill_in_their_templates_in_order_and_leave_out_one_whose_group_is_empty():
+    take = Action("Take", "https://rt.example/Ticket/Display.html?id={ticket}&Action=Take")
+    queue = Action("Queue", "https://rt.example/Search?queue={queue}&id={ticket}")
+    rules = Rules([rule(pattern=RT, actions=(take, queue))])
+    assert rules.match("Request #7 (ops)").actions == (
+        Action("Take", "https://rt.example/Ticket/Display.html?id=7&Action=Take"),
+        Action("Queue", "https://rt.example/Search?queue=ops&id=7"))
+    assert rules.match("Request #7 ()").actions == (Action("Take", "https://rt.example/Ticket/Display.html?id=7"
+                                                            "&Action=Take"),)
+    assert Rules([rule()]).match("[T-1] x").actions == ()
+
+
+def test_an_action_is_checked_as_a_url_is():
+    with pytest.raises(ValueError, match=r"action 'Take': url field \{repo\} is not a group"):
+        Rules([rule(actions=(Action("Take", "https://t.example/{repo}/{ticket}"),))])
+    with pytest.raises(ValueError, match="action 'Take': url must contain {ticket}"):
+        Rules([rule(actions=(Action("Take", "https://t.example/"),))])
+    with pytest.raises(ValueError, match="action label must not be blank"):
+        Rules([rule(actions=(Action(" ", "https://t.example/{ticket}"),))])
+
+
 def test_fingerprint_changes_with_what_matching_depends_on_only():
     base = Rules([rule()]).fingerprint
     assert Rules([rule()]).fingerprint == base
     assert Rules([rule(tracker="other")]).fingerprint != base
     assert Rules([rule(url="https://x/{ticket}")]).fingerprint != base
+    assert Rules([rule(actions=(Action("Take", "https://x/{ticket}"),))]).fingerprint != base
     assert Rules([rule(state="Open")]).fingerprint != base
     assert Rules([rule(body=re.compile(r"(?P<state>x)"))]).fingerprint != base
     assert Rules([rule(body=re.compile(r"(?P<state>x)", re.M))]).fingerprint != (

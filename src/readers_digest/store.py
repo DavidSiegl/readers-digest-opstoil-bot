@@ -19,6 +19,7 @@ What the reader did is the tickets they snoozed (Snooze): their own
 state, kept here so that the mailbox is never written to.
 """
 
+import json
 import os
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
@@ -29,14 +30,16 @@ from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple, Self, overload
 
-from readers_digest.rules import Kind, Match, Rules
+from readers_digest.rules import Action, Kind, Match, Rules
 from readers_digest.teams.chat import Conversation, Message
 
 SCHEMA = """
 -- Every mail a sync read, once, by Message-ID: a mail in two folders is kept
 -- as the first one read, until it is gone from that one (Store.update_flags
--- says where it goes then). kind to url are what the rules made of the subject
--- and head (rules.Match), all NULL but kind when no rule matched. body_text
+-- says where it goes then). kind to assignee, and actions, are what the rules
+-- made of the subject and head (rules.Match), all NULL but kind when no rule
+-- matched; actions is Match.actions as a JSON array of [label, url] pairs,
+-- NULL for none. body_text
 -- is NULL when the text was not fetched or has expired; body_note then says
 -- why, unless the mail is in a tickets folder, whose text is never kept.
 -- head is the start of the text of a mail stored from a tickets folder
@@ -77,7 +80,8 @@ CREATE TABLE IF NOT EXISTS message (
     url        TEXT,
     section    TEXT,
     assignee   TEXT,
-    calendar   TEXT
+    calendar   TEXT,
+    actions    TEXT
 );
 CREATE INDEX IF NOT EXISTS message_tracker_ticket ON message (tracker, ticket_id);
 CREATE INDEX IF NOT EXISTS message_sent_at ON message (sent_at);
@@ -96,6 +100,7 @@ CREATE TABLE IF NOT EXISTS ticket (
     reminders  INTEGER NOT NULL,
     section    TEXT,
     assignee   TEXT,
+    actions    TEXT,
     PRIMARY KEY (tracker, id)
 );
 
@@ -201,8 +206,8 @@ CREATE TABLE IF NOT EXISTS meta (
 # ticket: version 8 has a state spelled in another case keep its state_at.
 # Version 9 adds the snooze table, 10 the section of message and ticket, 11
 # marks a run's failure that wants a login, 12 the assignee of message and ticket,
-# 13 the calendar of message.
-SCHEMA_VERSION = 13
+# 13 the calendar of message, 14 the actions of message and ticket.
+SCHEMA_VERSION = 14
 
 # The columns each version added to a table older than it, as (version, table,
 # column definition), for Store._add_columns. A row stored before has the
@@ -228,6 +233,8 @@ _ADDED_COLUMNS = (
     (11, "run", "error_wants_login INTEGER NOT NULL DEFAULT 0"),
     (12, "message", "assignee TEXT"),
     (12, "ticket", "assignee TEXT"),
+    (14, "message", "actions TEXT"),
+    (14, "ticket", "actions TEXT"),
     # An invite: none until a sync reads the mail again (record).
     (13, "message", "calendar TEXT"),
 )
@@ -310,6 +317,8 @@ class Ticket:
     section: str | None = None
     # Who it is assigned to, as its newest mail naming anyone says (rules.Match.assignee); None while none has.
     assignee: str | None = None
+    # Links for doing something to it in its ticket system, as the rule that read its newest mail made them.
+    actions: tuple[Action, ...] = ()
 
     @property
     def key(self) -> str:
@@ -531,7 +540,7 @@ class Store:
         matched = _matched(self.rules, r["role"], r["sender"], r["subject"], r["head"])
         self.con.execute(
             "UPDATE message SET kind = ?, ticket_id = ?, title = ?, state = ?, category = ?, rule = ?,"
-            " tracker = ?, url = ?, section = ?, assignee = ? WHERE message_id = ?",
+            " tracker = ?, url = ?, section = ?, assignee = ?, actions = ? WHERE message_id = ?",
             (*matched, r["message_id"]),
         )
         return matched
@@ -558,8 +567,8 @@ class Store:
                 c = self.con.execute(
                     "INSERT INTO message (message_id, account, folder, role, sent_at, sender, subject, body_text,"
                     " body_note, head, in_reply_to, refs, thread_id, answered, flagged, kind, ticket_id, title, state,"
-                    " category, rule, tracker, url, section, assignee, calendar)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    " category, rule, tracker, url, section, assignee, actions, calendar)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     " ON CONFLICT (message_id) DO NOTHING",
                     (m.message_id, m.account, m.folder, m.role, _utc(m.sent_at), m.sender, m.subject,
                      m.body_text, m.body_note, m.head, m.in_reply_to, " ".join(m.references), m.thread_id,
@@ -661,7 +670,8 @@ class Store:
         """Every ticket, oldest first."""
         return [
             Ticket(r["tracker"], r["id"], r["url"], r["title"], r["category"], r["state"], _dt(r["state_at"]),
-                   _dt(r["first_seen"]), _dt(r["last_seen"]), r["reminders"], r["section"], r["assignee"])
+                   _dt(r["first_seen"]), _dt(r["last_seen"]), r["reminders"], r["section"], r["assignee"],
+                   tuple(Action(label, url) for label, url in json.loads(r["actions"] or "[]")))
             for r in self.con.execute("SELECT * FROM ticket ORDER BY first_seen, id, tracker")
         ]
 
@@ -917,6 +927,8 @@ class _Matched(NamedTuple):
     url: str | None
     section: str | None
     assignee: str | None
+    # Match.actions as the actions column holds them.
+    actions: str | None
 
 
 def _matched(rules: Rules, role: str, sender: str, subject: str, head: str | None) -> _Matched:
@@ -924,9 +936,9 @@ def _matched(rules: Rules, role: str, sender: str, subject: str, head: str | Non
     m: Match | None = rules.match(subject, sender, head or "")
     if m is None:
         kind = Kind.MAIL if role == "mail" else Kind.UNPARSED
-        return _Matched(kind.value, None, None, None, None, None, None, None, None, None)
+        return _Matched(kind.value, None, None, None, None, None, None, None, None, None, None)
     return _Matched(m.kind.value, m.ticket, m.title, m.state, m.category, m.rule, m.tracker, m.url, m.section,
-                    m.assignee)
+                    m.assignee, json.dumps([list(a) for a in m.actions]) if m.actions else None)
 
 
 def _ticket_keys(*keys: tuple[str | None, str | None]) -> set[tuple[str, str]]:
@@ -945,7 +957,7 @@ def _refold(con: sqlite3.Connection, keys: set[tuple[str, str]]) -> None:
             continue
         con.execute(
             "INSERT OR REPLACE INTO ticket (tracker, id, url, title, category, state, state_at, first_seen,"
-            " last_seen, reminders, section, assignee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " last_seen, reminders, section, assignee, actions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (tracker, *_fold(tid, history)),
         )
 
@@ -958,8 +970,8 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
     otherwise, and a reminder from a rule naming no section leaves the
     ticket in its section. state_at is when the ticket entered its state:
     a state spelled only in another case is the same one, as the digest
-    groups them, and changes the spelling alone. url is the newest mail's,
-    as its rule gives it.
+    groups them, and changes the spelling alone. url and actions are the
+    newest mail's, as its rule gives them.
     """
     title = category = state = state_at = section = assignee = None
     reminders = 0
@@ -976,7 +988,7 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
             state = r["state"]
     first, last = history[0], history[-1]
     return (tid, last["url"], title, category, state, state_at, first["sent_at"], last["sent_at"], reminders,
-            section, assignee)
+            section, assignee, last["actions"])
 
 
 def _mail(r: sqlite3.Row) -> Mail:

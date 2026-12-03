@@ -26,6 +26,7 @@ from readers_digest.digest import (
     stale_heading,
 )
 from readers_digest.meetings import Meeting
+from readers_digest.rules import Action
 from readers_digest.store import LastRuns, Snooze, Tag, Ticket
 from readers_digest.teams.chat import Unread, link, review_key
 
@@ -53,6 +54,8 @@ class Row:
     details: tuple[str, ...] = ()
     # A web page the row's open button shows in the browser; None for no button.
     link: str | None = None
+    # Pages of the ticket's system the row's actions button offers to open (Ticket.actions); none for no button.
+    actions: tuple[Action, ...] = ()
     # The reply the review drafted, which the row's copy button puts on the clipboard.
     draft: str | None = None
     # Names the row across reloads, so the window can keep it open: a Ticket.key, a Thread.key, a review key.
@@ -257,14 +260,14 @@ def _open_row(x: Ticket, d: Digest, new: set[str], changed: set[str], stale: set
         badges.append(Badge(f"no mail for {age(d.now - x.last_seen)}" + (f", stale after {days}" if days else "")))
     badges += _reopened_badges(x, d)
     sub = [clean(x.state or "") or "state unknown", _category(x), f"open {age(d.now - x.first_seen)}"]
-    return Row(_title(x), " · ".join(sub), tuple(badges), link=x.url, key=x.key, warn=x.reminders >= 2,
-               ticket=_ticket_arg(x))
+    return Row(_title(x), " · ".join(sub), tuple(badges), link=x.url, actions=x.actions, key=x.key,
+               warn=x.reminders >= 2, ticket=_ticket_arg(x))
 
 
 def _snoozed_row(x: Ticket, s: Snooze, d: Digest, day) -> Row:
     badge = Badge("for good" if s.until is None else f"until {day(s.until)}")
     return Row(_title(x), f"{clean(x.state or '') or 'state unknown'} · {_category(x)}",
-               (badge, *_reopened_badges(x, d)), link=x.url,
+               (badge, *_reopened_badges(x, d)), link=x.url, actions=x.actions,
                key=x.key, ticket=_ticket_arg(x), snoozed=True)
 
 
@@ -274,7 +277,8 @@ def _ticket_arg(x: Ticket) -> str:
 
 
 def _closed_row(x: Ticket, d: Digest) -> Row:
-    return Row(_title(x), f"{clean(x.state or '')} · {_category(x)}", _reopened_badges(x, d), link=x.url, key=x.key)
+    return Row(_title(x), f"{clean(x.state or '')} · {_category(x)}", _reopened_badges(x, d), link=x.url,
+               actions=x.actions, key=x.key)
 
 
 def _reopened_badges(x: Ticket, d: Digest) -> tuple[Badge, ...]:

@@ -6,8 +6,11 @@ Features a fuller version could have; none is started.
 
 - **Replying.** An editor for the model's reply draft and an outbox that
   sends it after the reader confirms, instead of the copy button.
-- **Ticket-system actions.** Look up or change a ticket in its system (take
-  it over, close it) from the digest or the window, per ticket system.
+- **Ticket-system actions through an API.** Change a ticket in its system
+  (take it over, close it) without opening its page, or look up what mail
+  does not carry, with credentials per system. A rule's `actions` link to
+  the system's pages instead; GitHub, GitLab, Jira Cloud, OTRS/Znuny and
+  Zammad have no such page buildable from the ticket's number in the mail.
 - **Teams notification mail.** Parse Teams' "you have unread messages" mail
   as a fallback when the web session is logged out.
 - **A `mail` command.** `show` lists inbox mail since the previous working

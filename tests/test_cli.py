@@ -32,6 +32,7 @@ def test_match_exits_0_and_says_what_a_rule_reads(home, capsys):
     out = capsys.readouterr().out
     assert "rule:     update" in out and "state:    Open" in out
     assert "url:      https://tracker.example.com/OPS-7" in out and "section:" not in out and "assignee:" not in out
+    assert "action:" not in out
 
 
 def test_match_says_whom_the_body_names_as_assignee(home, capsys):
@@ -45,6 +46,14 @@ def test_match_says_which_section_a_rule_lists_its_tickets_in(home, capsys):
         f.write(ALERT_RULE)
     assert main(home, "match", "[FIRING:1] HighCPU") == 0
     assert "section:  Alerts" in capsys.readouterr().out
+
+
+def test_match_lists_the_actions_a_rule_fills_in(home, capsys):
+    with open(home / "config.toml", "a") as f:
+        f.write("[[rule]]\nname = \"rt\"\nsubject = '^RT #(?P<ticket>\\d+)'\n[rule.actions]\n"
+                "Take = \"https://rt.example/{ticket}?Action=Take\"\n")
+    assert main(home, "match", "RT #5") == 0
+    assert "action:   Take https://rt.example/5?Action=Take" in capsys.readouterr().out
 
 
 def test_match_exits_1_when_no_rule_reads_the_subject(home, capsys):
