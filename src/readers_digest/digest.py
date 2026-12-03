@@ -229,20 +229,20 @@ def _by_state(tickets: list[Ticket], order: tuple[str, ...]) -> list[tuple[str |
     return [(names[k], groups[k]) for k in sorted(groups, key=rank)]
 
 
-def _ticket(x: Ticket, d: Digest) -> str:
+def _ticket(x: Ticket) -> str:
     # Angle brackets: the URL may hold characters that end a plain link.
     return f"[{md(x.id)}](<{x.url}>)" if x.url else md(x.id)
 
 
 def _open_line(x: Ticket, d: Digest) -> str:
-    parts = [_ticket(x, d), md(x.title or "") or "(no title)", _category(x), f"open {age(d.now - x.first_seen)}"]
+    parts = [_ticket(x), md(x.title or "") or "(no title)", _category(x), f"open {age(d.now - x.first_seen)}"]
     if x.reminders:
         parts.append(f"{'⚠ ' if x.reminders >= 2 else ''}{x.reminders} reminder{'s' if x.reminders > 1 else ''}")
     return "- " + " · ".join(parts)
 
 
 def _short_line(x: Ticket, d: Digest) -> str:
-    return f"- {_ticket(x, d)} · {md(x.title or '') or '(no title)'} · {_category(x)} · " \
+    return f"- {_ticket(x)} · {md(x.title or '') or '(no title)'} · {_category(x)} · " \
            f"{md(x.state or '') or 'state unknown'}"
 
 

@@ -56,9 +56,10 @@ class Rule:
     # `subject`, {ticket} among them; None for no link.
     url: str | None = None
     # The ticket system the rule reads, which with the ticket's id keys a
-    # ticket; None means the rule's name. Rules of one system share it, so
-    # their mail folds into the same tickets.
-    tracker: str | None = None
+    # ticket, so rules of one system share it. "" is the tracker of every rule
+    # that names none, so a config written before trackers existed folds its
+    # tickets as it did then. Never contains ":" (Ticket.key relies on that).
+    tracker: str = ""
 
 
 @dataclass(frozen=True)
@@ -67,13 +68,14 @@ class Match:
 
     rule: str
     kind: Kind
-    # The rule's tracker (Rule.tracker, its name when that is None).
+    # The rule's tracker (Rule.tracker).
     tracker: str
     ticket: str
     title: str | None
     state: str | None
     category: str | None
-    # The rule's url filled in from this subject; None when the rule has no url.
+    # The rule's url filled in from this subject; None when the rule has no
+    # url, or one of its fields is a group that matched nothing in this subject.
     url: str | None
 
 
@@ -84,7 +86,8 @@ class Rules:
         """Check `rules`, tried in this order by match().
 
         Raises ValueError for a rule whose subject pattern has no `ticket`
-        group, whose kind is neither UPDATE nor REMINDER, or whose url is not
+        group, whose kind is neither UPDATE nor REMINDER, whose tracker
+        contains ":", or whose url is not
         a format string of plain {name} fields, {ticket} among them, each
         naming a group of the subject pattern.
         """
@@ -93,6 +96,8 @@ class Rules:
                 raise ValueError(f"rule {r.name!r}: subject pattern has no (?P<ticket>…) group")
             if r.kind not in (Kind.UPDATE, Kind.REMINDER):
                 raise ValueError(f"rule {r.name!r}: kind must be update or reminder, not {r.kind}")
+            if ":" in r.tracker:
+                raise ValueError(f"rule {r.name!r}: tracker {r.tracker!r} must not contain ':'")
             if r.url is not None:
                 _check_url(r.name, r.url, r.subject)
         self.rules = tuple(rules)
@@ -110,7 +115,7 @@ class Rules:
             m = r.subject.search(subject)
             if m is None or not m["ticket"]:
                 continue
-            return Match(r.name, r.kind, r.tracker or r.name, m["ticket"].strip(), _group(m, "title"),
+            return Match(r.name, r.kind, r.tracker, m["ticket"].strip(), _group(m, "title"),
                          _group(m, "state") or r.state, _group(m, "category") or r.category, _url(r.url, m))
         return None
 
@@ -118,7 +123,7 @@ class Rules:
     def fingerprint(self) -> str:
         """Changes whenever a change to the rules could change what match() returns for some mail."""
         parts = [[r.name, r.subject.pattern, r.subject.flags, r.sender and r.sender.pattern,
-                  r.sender and r.sender.flags, r.kind, r.state, r.category, r.url, r.tracker or r.name]
+                  r.sender and r.sender.flags, r.kind, r.state, r.category, r.url, r.tracker]
                  for r in self.rules]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
@@ -133,8 +138,11 @@ def _check_url(rule: str, url: str, subject: re.Pattern[str]) -> None:
     for _, name, spec, conversion in fields:
         if name is None:
             continue
-        if name not in subject.groupindex or spec or conversion:
+        if name not in subject.groupindex:
             raise ValueError(f"rule {rule!r}: url field {{{name}}} is not a group of the subject pattern")
+        if spec or conversion:
+            raise ValueError(f"rule {rule!r}: url field {{{name}}} must be a plain {{name}},"
+                             " with no conversion or format spec")
         names.add(name)
     if "ticket" not in names:
         raise ValueError(f"rule {rule!r}: url must contain {{ticket}}")
@@ -145,8 +153,13 @@ def _url(template: str | None, m: re.Match[str]) -> str | None:
         return None
     # Each group comes from a subject someone else wrote, so it is
     # percent-encoded: it can fill in one path segment or query value, never
-    # change the rest of the URL. A group that took no part in the match is "".
-    return template.format_map({k: quote((v or "").strip(), safe="") for k, v in m.groupdict().items()})
+    # change the rest of the URL.
+    values = {k: quote((v or "").strip(), safe="") for k, v in m.groupdict().items()}
+    fields = {name for _, name, _, _ in Formatter().parse(template) if name is not None}
+    # An empty field would build a link to the wrong page, as in https://t.example//3.
+    if not all(values[f] for f in fields):
+        return None
+    return template.format_map(values)
 
 
 def _group(m: re.Match[str], name: str) -> str | None:

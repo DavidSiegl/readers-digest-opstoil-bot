@@ -56,6 +56,12 @@ Features a fuller version could have; none is started.
   that can also match named headers and the head of the body, with that
   text kept for re-matching (`retention_days` would otherwise stop a rule
   change from re-reading the past).
+- **One rule cannot cover several GitHub repositories.** Issue numbers
+  start again in each repository, but a rule's `tracker` is fixed, so
+  issue 12 of two repositories read by one rule fold into one ticket. The
+  remedy today is a hand-written rule and tracker per repository
+  (config.example.toml). Closed by letting a subject group, such as the
+  repository, be part of the tracker.
 - **Focus means category.** `[digest] focus` filters on the queue or
   group, which says who has to act only in trackers that route tickets
   to queues. In Jira or GitHub the

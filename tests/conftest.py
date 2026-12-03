@@ -25,13 +25,11 @@ role = "mail"
 
 [[rule]]
 name = "reminder"
-tracker = "ops"
 subject = '^Reminder: (?P<ticket>OPS-\d+)'
 kind = "reminder"
 
 [[rule]]
 name = "update"
-tracker = "ops"
 subject = '^\[(?P<ticket>(?P<category>[A-Z]+)-\d+)\] (?P<title>.+?)(?: is now (?P<state>.+))?$'
 url = "https://tracker.example.com/{ticket}"
 

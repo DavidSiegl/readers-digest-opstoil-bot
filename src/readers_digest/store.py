@@ -319,6 +319,12 @@ class Store:
             if version == 1:
                 # Version 2 keys a ticket by its tracker too. The ticket rows
                 # are rebuilt by the re-match below, so they need no moving.
+                # Version 1 announced a ticket by its bare id; its Ticket.key
+                # now is that of the tracker rules share when they name none
+                # (Rule.tracker), so a config without trackers announces
+                # nothing twice.
+                self.con.execute("UPDATE announced SET key = 'ticket::' || key"
+                                 " WHERE key NOT LIKE 'failure:%' AND key NOT LIKE 'teams:%'")
                 self.con.execute("ALTER TABLE message ADD COLUMN tracker TEXT")
                 self.con.execute("ALTER TABLE message ADD COLUMN url TEXT")
                 self.con.execute("DROP INDEX message_ticket")
@@ -373,8 +379,8 @@ class Store:
                 )
                 if c.rowcount:
                     new += 1
-                    if matched[1] is not None:
-                        touched.add((matched[6], matched[1]))
+                    if matched.ticket_id is not None:
+                        touched.add((matched.tracker, matched.ticket_id))
             _refold(self.con, touched)
             if cursor is not None:
                 self.con.execute(
@@ -568,13 +574,26 @@ class Store:
         self.con.execute("COMMIT")
 
 
-def _matched(rules: Rules, role: str, sender: str, subject: str) -> tuple:
-    """The (kind, ticket_id, title, state, category, rule, tracker, url) columns of a message."""
+class _Matched(NamedTuple):
+    """A message's columns that hold what the rules made of it, in the order the INSERT and UPDATE list them."""
+
+    kind: str
+    ticket_id: str | None
+    title: str | None
+    state: str | None
+    category: str | None
+    rule: str | None
+    tracker: str | None
+    url: str | None
+
+
+def _matched(rules: Rules, role: str, sender: str, subject: str) -> _Matched:
+    """What `rules` make of a message, as its columns."""
     m: Match | None = rules.match(subject, sender)
     if m is None:
         kind = Kind.MAIL if role == "mail" else Kind.UNPARSED
-        return (kind.value, None, None, None, None, None, None, None)
-    return (m.kind.value, m.ticket, m.title, m.state, m.category, m.rule, m.tracker, m.url)
+        return _Matched(kind.value, None, None, None, None, None, None, None)
+    return _Matched(m.kind.value, m.ticket, m.title, m.state, m.category, m.rule, m.tracker, m.url)
 
 
 def _refold(con: sqlite3.Connection, keys: set[tuple[str, str]]) -> None:

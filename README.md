@@ -180,7 +180,8 @@ have to write yourself:
   subject has them, its title, state and category, plus an optional URL
   template for a link that can use any of the groups. A `tracker` names
   the ticket system, so request 12 of a helpdesk and issue 12 on GitHub
-  stay two tickets. The first rule that matches wins. Try one on a real
+  stay two tickets; rules that name none share one, as every rule did
+  before 0.4.0. The first rule that matches wins. Try one on a real
   subject before you sync:
 
   ```sh

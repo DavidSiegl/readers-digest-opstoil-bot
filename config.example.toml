@@ -40,10 +40,11 @@ role = "mail"
 # `url`, optional: the ticket's web page. {ticket} is replaced by the id, and
 # any other {name} by the subject's group of that name (a {name} that is no
 # group is an error), each percent-encoded: a "/" in it becomes %2F.
-# `tracker`, optional: the ticket system the rule reads; the rule's name if
-# left out. A ticket is its tracker plus its id, so give the rules of one
-# system the same tracker, and two systems that both number from 1 different
-# ones. Ids from one tracker must be unique within it: see the GitHub example.
+# `tracker`, optional: the ticket system the rule reads, without a ":". A
+# ticket is its tracker plus its id, so give the rules of one system the same
+# tracker, and two systems that both number from 1 different ones. Rules that
+# name no tracker share one. Ids from one tracker must be unique within it:
+# see the GitHub example.
 # Try a rule with: readers-digest match "the subject" --from sender@example.com
 
 # Jira: "[JIRA] (OPS-1234) Disk full on db01", and when it batches a ticket's
@@ -64,15 +65,17 @@ tracker = "jira"                     # the same tickets as the rule above
 state = "Open"
 url = "https://jira.example.com/browse/{ticket}"
 
-# GitHub: "[acme/web] Login broken (Issue #12)". Issue numbers start again in
-# each repository, so issue 12 of two repositories would fold into one ticket:
-# with more than one, write a rule per repository, its name in `subject`, each
-# with a tracker of its own. The url takes the repository from two groups, as
-# one group holding "acme/web" would be encoded to acme%2Fweb.
+# GitHub: "[acme/web] Login broken (Issue #12)", and "Re: [acme/web] …" for
+# each comment on it. Issue numbers start again in each repository, so issue
+# 12 of two repositories would fold into one ticket: with more than one, write
+# a rule per repository, its name in `subject`, each with a tracker of its
+# own. The url takes the repository from two groups, as one group holding
+# "acme/web" would be encoded to acme%2Fweb.
 [[rule]]
 name = "github"
-subject = '^\[(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)\] (?P<title>.+) \(Issue #(?P<ticket>\d+)\)$'
+subject = '^(?:Re: )?\[(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)\] (?P<title>.+) \(Issue #(?P<ticket>\d+)\)$'
 sender = '^notifications@github\.com$'
+tracker = "github"
 state = "Open"
 url = "https://github.com/{owner}/{repo}/issues/{ticket}"
 
@@ -89,6 +92,7 @@ url = "https://helpdesk.example.com/requests/{ticket}"
 # The same helpdesk's state changes: "Request #48213 (Printer jammed): In progress".
 [[rule]]
 name = "helpdesk"
+tracker = "helpdesk"
 subject = '^Request #(?P<ticket>\d+) \((?P<title>.*)\): (?P<state>.+)$'
 sender = '@helpdesk\.example\.com$'
 category = "Helpdesk"
