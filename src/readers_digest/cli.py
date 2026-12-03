@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
                                         " start of its subjects, for writing the rules it lacks")
     u.add_argument("--days", type=_days, default=None, metavar="N", help="only mail of the last N days (default: all"
                                                                        " the state db holds)")
+    u.add_argument("--suggest", action="store_true", help="after each group, a [[rule]] to start from, and how many"
+                                                          " of the group's subjects it matches")
 
     pr = sub.add_parser("prune", help="delete what has been quiet for N days from the state db, then shrink it")
     pr.add_argument("--days", type=int, required=True, metavar="N",
@@ -126,7 +128,7 @@ def _store_command(args: argparse.Namespace, cfg: Config, db: Path, store: Store
         return _locked("review", REVIEW_WAIT_S,
                        lambda: review(store, cfg, db.parent / "review.md", args.since, args.quiet))
     if args.command == "unparsed":
-        return unparsed(store, args.days)
+        return unparsed(store, args.days, args.suggest)
     return prune(store, args.days, args.dry_run)
 
 
@@ -255,12 +257,15 @@ def match(cfg: Config, subject: str, sender: str) -> int:
 UNPARSED_EXAMPLES = 2
 
 
-def unparsed(store: Store, days: int | None) -> int:
-    """Print the unparsed mail of tickets folders as unparsed.group groups it, of the last `days` days or all."""
+def unparsed(store: Store, days: int | None, suggest: bool = False) -> int:
+    """Print the unparsed mail of tickets folders as unparsed.group groups it, of the last `days` days or all.
+
+    With `suggest`, each group is followed by the rule unparsed.suggest makes for it.
+    """
     since = None if days is None else _now() - timedelta(days=days)
     groups = unparsed_.group(store.unparsed_mail(since))
     if groups:
-        print(unparsed_.format_groups(groups, UNPARSED_EXAMPLES), end="")
+        print(unparsed_.format_groups(groups, UNPARSED_EXAMPLES, suggest), end="")
     else:
         print("no unparsed mail" + ("" if days is None else f" in the last {days} day{'s' if days != 1 else ''}"))
     return EXIT_OK
