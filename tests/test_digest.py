@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 from conftest import at, mail, make_config
@@ -122,10 +123,23 @@ def test_mail_group_puts_the_readers_mail_first_and_fyi_noise_last():
     def tag(act, kind):
         return Tag("k", act, kind, "", None)
 
-    assert mail_group(None) == 1
-    assert mail_group(tag("me", "noise")) == 0
-    assert mail_group(tag("nobody", "fyi")) == mail_group(tag("nobody", "noise")) == 2
-    assert mail_group(tag("team", "fyi")) == mail_group(tag("nobody", "question")) == 1
+    m = mail("Lunch?", at(1), "<l@x>", folder="INBOX")
+    assert mail_group(m, None) == 1
+    assert mail_group(m, tag("me", "noise")) == 0
+    assert mail_group(m, tag("nobody", "fyi")) == mail_group(m, tag("nobody", "noise")) == 2
+    assert mail_group(m, tag("team", "fyi")) == mail_group(m, tag("nobody", "question")) == 1
+
+
+def test_answered_mail_is_not_for_you_and_flagged_mail_is_whatever_its_tag():
+    def tag(act, kind):
+        return Tag("k", act, kind, "", None)
+
+    m = mail("Lunch?", at(1), "<l@x>", folder="INBOX")
+    answered, flagged = replace(m, answered=True), replace(m, flagged=True)
+    assert mail_group(answered, tag("me", "question")) == 1
+    assert mail_group(answered, tag("nobody", "fyi")) == 2
+    assert mail_group(flagged, None) == mail_group(flagged, tag("nobody", "noise")) == 0
+    assert mail_group(replace(answered, flagged=True), tag("me", "question")) == 0
 
 
 def test_new_mail_is_listed_by_group_with_its_tag_and_summary(store, cfg):

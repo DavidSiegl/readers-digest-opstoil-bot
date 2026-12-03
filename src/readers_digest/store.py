@@ -41,6 +41,8 @@ SCHEMA = """
 -- refs is Mail.references, its Message-IDs separated by spaces, "" for none.
 -- thread_id is Mail.thread_id. refs is NULL, and thread_id the mail's own
 -- Message-ID, for mail stored before version 4 until a sync reads it again.
+-- answered and flagged are Mail.answered and Mail.flagged (0 or 1) as the
+-- last sync that read the mail in its folder found them.
 CREATE TABLE IF NOT EXISTS message (
     message_id TEXT PRIMARY KEY,
     account    TEXT NOT NULL,
@@ -55,6 +57,8 @@ CREATE TABLE IF NOT EXISTS message (
     in_reply_to TEXT,
     refs       TEXT,
     thread_id  TEXT,
+    answered   INTEGER NOT NULL DEFAULT 0,
+    flagged    INTEGER NOT NULL DEFAULT 0,
     kind       TEXT NOT NULL,
     ticket_id  TEXT,
     title      TEXT,
@@ -158,7 +162,7 @@ CREATE TABLE IF NOT EXISTS meta (
 # and unchanged rules runs none of SCHEMA. A change to a table that exists
 # also needs a step in _upgrade that takes an older db's rows there; an added
 # one needs none, since _upgrade runs SCHEMA on any older db.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -184,6 +188,10 @@ class Mail:
     in_reply_to: str | None = None
     # The Message-IDs of its References header, oldest ancestor first.
     references: tuple[str, ...] = ()
+    # Its IMAP flags \Answered (the reader replied) and \Flagged (marked
+    # for follow-up), as the folder held them when sync read it.
+    answered: bool = False
+    flagged: bool = False
 
     @property
     def thread_id(self) -> str:
@@ -371,6 +379,11 @@ class Store:
                 for column in ("in_reply_to", "refs", "thread_id"):
                     self.con.execute(f"ALTER TABLE message ADD COLUMN {column} TEXT")
                 self.con.execute("UPDATE message SET thread_id = message_id")
+            if version in (1, 2, 3, 4):
+                # Version 5 keeps \Answered and \Flagged. Mail stored before
+                # counts as neither until a sync reads it again (record).
+                for column in ("answered", "flagged"):
+                    self.con.execute(f"ALTER TABLE message ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
             for statement in _statements(SCHEMA):
                 self.con.execute(statement)
             self.con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -408,12 +421,15 @@ class Store:
     def record(self, mails: Iterable[Mail], cursor: Cursor | None = None) -> int:
         """Store the mails not stored yet, refold the tickets they are about, and move `cursor`, atomically.
 
-        A mail whose Message-ID is stored already is skipped, whatever
-        folder it is in, except that it fills what the stored mail lacks
-        because it was stored by an older version: its thread headers, and
-        a head when the stored mail, from a tickets folder, has none, the
-        mail then matched again with it. So reading old mail again
-        (sync --rescan) completes it. Returns how many were new.
+        A mail whose Message-ID is stored already is not stored again,
+        whatever folder it is in: only its flags (answered, flagged) are
+        taken from it, being what the mail has now, when it is in the
+        folder the mail was stored from; and it fills what the
+        stored mail lacks because it was stored by an older version: its
+        thread headers, and a head when the stored mail, from a tickets
+        folder, has none, the mail then matched again with it. So reading
+        old mail again (sync --rescan) completes it. Returns how many were
+        new.
         Raises ValueError for a mail whose sent_at has no timezone.
         """
         new = 0
@@ -423,16 +439,19 @@ class Store:
                 matched = _matched(self.rules, m.role, m.sender, m.subject, m.head)
                 c = self.con.execute(
                     "INSERT INTO message (message_id, account, folder, role, sent_at, sender, subject, body_text,"
-                    " body_note, head, in_reply_to, refs, thread_id, kind, ticket_id, title, state, category, rule,"
-                    " tracker, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    " body_note, head, in_reply_to, refs, thread_id, answered, flagged, kind, ticket_id, title, state,"
+                    " category, rule, tracker, url)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     " ON CONFLICT (message_id) DO NOTHING",
                     (m.message_id, m.account, m.folder, m.role, _utc(m.sent_at), m.sender, m.subject,
-                     m.body_text, m.body_note, m.head, m.in_reply_to, " ".join(m.references), m.thread_id, *matched),
+                     m.body_text, m.body_note, m.head, m.in_reply_to, " ".join(m.references), m.thread_id,
+                     m.answered, m.flagged, *matched),
                 )
                 if c.rowcount:
                     new += 1
                     touched |= _ticket_keys((matched.tracker, matched.ticket_id))
                 else:
+                    self._update_flags(m)
                     self.con.execute(
                         "UPDATE message SET in_reply_to = ?, refs = ?, thread_id = ?"
                         " WHERE message_id = ? AND refs IS NULL",
@@ -448,6 +467,21 @@ class Store:
                     (cursor.account, cursor.folder, cursor.uidvalidity, cursor.last_uid),
                 )
         return new
+
+    def update_flags(self, mails: Iterable[Mail]) -> None:
+        """Give each stored mail of `mails` the flags (answered, flagged) it has there, atomically.
+
+        Only a mail read in the folder it was stored from counts: a copy
+        elsewhere has flags of its own. Stores no mail that is not stored.
+        """
+        with self._transaction():
+            for m in mails:
+                self._update_flags(m)
+
+    def _update_flags(self, m: Mail) -> None:
+        self.con.execute("UPDATE message SET answered = ?, flagged = ?"
+                         " WHERE message_id = ? AND account = ? AND folder = ?",
+                         (m.answered, m.flagged, m.message_id, m.account, m.folder))
 
     def _add_head(self, message_id: str, head: str) -> set[tuple[str, str]]:
         """Give stored message `message_id`, stored from a tickets folder, `head` if it has none; match it again.
@@ -723,7 +757,7 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
 def _mail(r: sqlite3.Row) -> Mail:
     return Mail(r["message_id"], r["account"], r["folder"], r["role"], _dt(r["sent_at"]), r["sender"],
                    r["subject"], r["body_text"], r["body_note"], r["head"], r["in_reply_to"],
-                   tuple((r["refs"] or "").split()))
+                   tuple((r["refs"] or "").split()), bool(r["answered"]), bool(r["flagged"]))
 
 
 def _statements(script: str) -> Iterator[str]:

@@ -114,10 +114,11 @@ def summary(v: View) -> str:
 
 
 def _actions(d: Digest) -> frozenset[str]:
-    """New tickets, each new reminder, mail tagged for the reader, unread Teams messages, and failed reads."""
+    """New tickets, each new reminder, mail for the reader (mail_group 0), unread Teams messages, and failed reads."""
     out = {x.key for x in d.new}
     out.update(f"reminders {x.key} {x.reminders}" for _, xs in d.open_by_state for x in xs if x.reminders)
-    out.update(f"mail {m.message_id}" for _, _, ms in d.mail for m in ms if mail_group(d.tags.get(m.message_id)) == 0)
+    out.update(f"mail {m.message_id}" for _, _, ms in d.mail for m in ms
+               if mail_group(m, d.tags.get(m.message_id)) == 0)
     if d.teams_enabled:
         out.update(f"teams {review_key(u)}" for u in d.teams_unread)
     for name, st in (("mail", d.mail_runs), ("teams", d.teams_runs)):
@@ -181,7 +182,7 @@ def _mail(d: Digest, t) -> Page:
     groups = []
     for account, folder, mails in d.mail:
         name = f"{clean(account)}/{clean(folder)}"
-        split = [tuple(_mail_row(m, d, t) for m in mails if mail_group(d.tags.get(m.message_id)) == g)
+        split = [tuple(_mail_row(m, d, t) for m in mails if mail_group(m, d.tags.get(m.message_id)) == g)
                  for g in range(3)]
         if not mails:
             groups.append(Group(name, ()))
@@ -192,7 +193,7 @@ def _mail(d: Digest, t) -> Page:
             groups.append(Group(name, split[1]))
         if split[2]:
             groups.append(Group(f"{name} · FYI / noise", split[2], folded=True))
-    for_me = sum(1 for _, _, ms in d.mail for m in ms if mail_group(d.tags.get(m.message_id)) == 0)
+    for_me = sum(1 for _, _, ms in d.mail for m in ms if mail_group(m, d.tags.get(m.message_id)) == 0)
     return Page("mail", "Mail", "mail-unread-symbolic", tuple(groups), for_me)
 
 
@@ -200,6 +201,10 @@ def _tag_badges(tag: Tag | None) -> tuple[Badge, ...]:
     if tag is None:
         return (Badge("not reviewed"),)
     return (Badge(clean(tag.act), warn=tag.act == "me"), Badge(clean(tag.kind)))
+
+
+def _flag_badges(m: Mail) -> tuple[Badge, ...]:
+    return ((Badge("flagged", warn=True),) if m.flagged else ()) + ((Badge("answered"),) if m.answered else ())
 
 
 def _mail_row(m: Mail, d: Digest, t) -> Row:
@@ -214,11 +219,11 @@ def _mail_row(m: Mail, d: Digest, t) -> Row:
     return Row(
         title=clean(m.subject) or "(no subject)",
         subtitle=f"{t(m.sent_at)} · {sender_name(m.sender)}",
-        badges=_tag_badges(tag),
+        badges=_tag_badges(tag) + _flag_badges(m),
         details=tuple(details),
         draft=tag.draft if tag else None,
         key=m.message_id,
-        warn=mail_group(tag) == 0,
+        warn=mail_group(m, tag) == 0,
     )
 
 

@@ -2,7 +2,7 @@
 
 The mailbox is the reader's own, and this tool only looks: it sends
 CAPABILITY, STARTTLS, LOGIN, EXAMINE (never SELECT), UID SEARCH, UID FETCH
-of RFC822.SIZE and BODY.PEEK (never BODY, which sets \\Seen), and LOGOUT.
+of FLAGS, RFC822.SIZE and BODY.PEEK (never BODY, which sets \\Seen), and LOGOUT.
 Nothing it does changes a flag, moves a mail or shows in another client.
 """
 
@@ -26,7 +26,7 @@ from readers_digest.config import Account, Folder, Role, Security, SyncSettings
 from readers_digest.store import Cursor, Mail
 from readers_digest.text import html_to_text
 
-HEADER_ITEMS = "(RFC822.SIZE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID IN-REPLY-TO REFERENCES)])"
+HEADER_ITEMS = "(FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID IN-REPLY-TO REFERENCES)])"
 BODY_ITEMS = "(BODY.PEEK[])"
 FETCH_CHUNK = 200
 BODY_CHUNK = 20
@@ -38,6 +38,7 @@ BODY_HEAD_CHARS = 2000
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _UID = re.compile(rb"\bUID (\d+)")
 _SIZE = re.compile(rb"\bRFC822\.SIZE (\d+)")
+_FLAGS = re.compile(rb"\bFLAGS \(([^)]*)\)")
 # A msg-id of RFC 5322, 3.6.4, as In-Reply-To and References list them.
 _MSG_ID = re.compile(r"<[^<>\s]+>")
 # An RFC 2047 Q-encoded word, its text matched as raw bytes so that 8-bit ones are part of it.
@@ -73,6 +74,10 @@ class FolderResult:
     # Why the folder could not be read, or None when it was: then mails is
     # empty and cursor None, so its cursor stays where it was.
     failure: str | None = None
+    # Older mail of a `mail` folder, read for its flags alone (fetch's
+    # flags_since): headers and flags, no text. Not to be stored as new
+    # mail (Store.update_flags), oldest UID first.
+    flags_only: list[Mail] = field(default_factory=list)
 
 
 def read_password(command: tuple[str, ...], run: Callable = subprocess.run) -> str:
@@ -99,6 +104,7 @@ def fetch(
     password: str,
     cursors: Mapping[str, Cursor | None],
     today: date,
+    flags_since: date,
     settings: SyncSettings,
     *,
     connect: Callable[[Account, float], imaplib.IMAP4] | None = None,
@@ -107,7 +113,11 @@ def fetch(
 
     `cursors` maps a folder name to where its last sync stopped; a folder
     without a usable one reads the last backfill_days. Every sync also
-    re-reads the last overlap_days. The text of a `mail` folder's mail is
+    re-reads the last overlap_days. Of a `mail` folder's mail since
+    `flags_since` (the oldest date the digest lists) that is older than
+    that, only headers and flags are read, into flags_only, so that the
+    flags (Mail.answered, Mail.flagged) of what the digest lists are
+    current without fetching its text again. The text of a `mail` folder's mail is
     fetched only within retention_days and under max_body_bytes; otherwise
     its body_note says why not. Of a `tickets` folder's mail, the start of
     the text is kept as its head, however old, if under max_body_bytes. A
@@ -121,7 +131,7 @@ def fetch(
     with session(account, password, settings.timeout_s, connect=connect) as m:
         for f in account.folders:
             try:
-                out.append(_fetch_folder(m, account, f, cursors.get(f.name), today, settings))
+                out.append(_fetch_folder(m, account, f, cursors.get(f.name), today, flags_since, settings))
             except (OSError, imaplib.IMAP4.abort) as e:
                 raise SourceError("IMAP", f"reading {account.name}: {e}") from e
             except (SourceError, imaplib.IMAP4.error) as e:
@@ -188,22 +198,10 @@ def _login(m: imaplib.IMAP4, a: Account, password: str) -> None:
 
 
 def _fetch_folder(m: imaplib.IMAP4, a: Account, f: Folder, cursor: Cursor | None, today: date,
-                  s: SyncSettings) -> FolderResult:
-    typ, data = m.select(quote_mailbox(f.name), readonly=True)  # readonly sends EXAMINE
-    require_ok(typ, data, f"EXAMINE {f.name}")
-    _, v = m.response("UIDVALIDITY")
-    try:
-        uidvalidity = int(v[0])
-    except (TypeError, ValueError, IndexError) as e:
-        raise SourceError("IMAP", f"EXAMINE {f.name}: no usable UIDVALIDITY in {v!r}") from e
-
+                  flags_since: date, s: SyncSettings) -> FolderResult:
+    uidvalidity = _examine(m, f)
     backfilled = cursor is None or cursor.uidvalidity != uidvalidity
-    if backfilled:
-        uids = _search(m, f, "SINCE", _imap_date(today - timedelta(days=s.backfill_days)))
-    else:
-        # "n:*" always matches the highest UID, even one below n, so filter.
-        newer = {u for u in _search(m, f, "UID", f"{cursor.last_uid + 1}:*") if u > cursor.last_uid}
-        uids = newer | _search(m, f, "SINCE", _imap_date(today - timedelta(days=s.overlap_days)))
+    uids, flags_uids = _to_read(m, f, None if backfilled else cursor, today, flags_since, s)
 
     # Headers of every mail, and which bodies to fetch. A ticket mail's head
     # is kept however old the mail, since a rule change re-reads it.
@@ -211,12 +209,16 @@ def _fetch_folder(m: imaplib.IMAP4, a: Account, f: Folder, cursor: Cursor | None
     if f.role is Role.MAIL:
         keep_text_from = datetime.combine(today - timedelta(days=s.retention_days), time(0), UTC)
     mails: dict[int, Mail] = {}
+    flags_only = []
     want = []
     skipped = []
-    for uid, raw, meta in _fetch(m, sorted(uids), HEADER_ITEMS, FETCH_CHUNK, f"UID FETCH in {f.name}"):
-        mail, why = _headers(raw, a.name, f)
+    for uid, raw, meta in _fetch(m, sorted(uids | flags_uids), HEADER_ITEMS, FETCH_CHUNK, f"UID FETCH in {f.name}"):
+        mail, why = _headers(raw, meta, a.name, f)
         if mail is None:
             skipped.append(f"{a.name}/{f.name} UID {uid}: {why}")
+            continue
+        if uid in flags_uids:
+            flags_only.append(mail)
             continue
         size = _SIZE.search(meta)
         no_body = _why_no_body(mail, int(size[1]) if size else None, keep_text_from, s)
@@ -231,7 +233,42 @@ def _fetch_folder(m: imaplib.IMAP4, a: Account, f: Folder, cursor: Cursor | None
     if not backfilled:
         last = max(cursor.last_uid, last or 0)
     new_cursor = None if last is None else Cursor(a.name, f.name, uidvalidity, last)
-    return FolderResult(a.name, f.name, [mails[u] for u in sorted(mails)], new_cursor, backfilled, skipped)
+    return FolderResult(a.name, f.name, [mails[u] for u in sorted(mails)], new_cursor, backfilled, skipped,
+                        flags_only=flags_only)
+
+
+def _examine(m: imaplib.IMAP4, f: Folder) -> int:
+    """Open folder `f` read-only on `m` (EXAMINE) and return its UIDVALIDITY; raises SourceError when it cannot."""
+    typ, reply = m.select(quote_mailbox(f.name), readonly=True)  # readonly sends EXAMINE
+    require_ok(typ, reply, f"EXAMINE {f.name}")
+    _, v = m.response("UIDVALIDITY")
+    try:
+        return int(v[0])
+    except (TypeError, ValueError, IndexError) as e:
+        raise SourceError("IMAP", f"EXAMINE {f.name}: no usable UIDVALIDITY in {v!r}") from e
+
+
+def _to_read(m: imaplib.IMAP4, f: Folder, cursor: Cursor | None, today: date, flags_since: date,
+             s: SyncSettings) -> tuple[set[int], set[int]]:
+    """(The UIDs of the mail this sync reads of folder `f`, which `m` has open; those it reads only the flags of.)
+
+    As fetch says. `cursor` is None for a folder read from backfill_days
+    back, else where its last sync stopped, of the folder's current
+    UIDVALIDITY. Raises SourceError as _search does.
+    """
+    if cursor is None:
+        return _search(m, f, "SINCE", _imap_date(today - timedelta(days=s.backfill_days))), set()
+    # "n:*" always matches the highest UID, even one below n, so filter.
+    newer = {u for u in _search(m, f, "UID", f"{cursor.last_uid + 1}:*") if u > cursor.last_uid}
+    again = today - timedelta(days=s.overlap_days)
+    uids = newer | _search(m, f, "SINCE", _imap_date(again))
+    # SINCE compares the date of INTERNALDATE in the zone the server stamped
+    # it in (RFC 3501, 6.4.4), which may not be the reader's: a day earlier
+    # covers any zone.
+    flags_from = flags_since - timedelta(days=1)
+    if f.role is not Role.MAIL or flags_from >= again:
+        return uids, set()
+    return uids, _search(m, f, "SINCE", _imap_date(flags_from)) - uids
 
 
 def _with_bodies(m: imaplib.IMAP4, f: Folder, mails: dict[int, Mail], s: SyncSettings) -> dict[int, Mail]:
@@ -329,8 +366,11 @@ def _fetched_literals(data: list) -> list[tuple[int, bytes, bytes]]:
     return out
 
 
-def _headers(raw: bytes, account: str, f: Folder) -> tuple[Mail | None, str]:
-    """(the mail its headers describe, without text; or None and why it cannot be read)."""
+def _headers(raw: bytes, meta: bytes, account: str, f: Folder) -> tuple[Mail | None, str]:
+    """The mail that header fields `raw` and FETCH attributes `meta` (its FLAGS) describe, without text.
+
+    Returns (it, "") or, when it cannot be read, (None, why).
+    """
     msg = email.message_from_bytes(raw, policy=_RAW_HEADERS)
     subject = _decode(msg.get("Subject", ""))
     sender = _decode(msg.get("From", ""))
@@ -352,8 +392,11 @@ def _headers(raw: bytes, account: str, f: Folder) -> tuple[Mail | None, str]:
         message_id = f"<{h[:32]}@no-message-id.invalid>"
     in_reply_to = _MSG_ID.findall(_decode(msg.get("In-Reply-To", "")))
     references = tuple(_MSG_ID.findall(_decode(msg.get("References", ""))))
+    flags = _FLAGS.search(meta)
+    names = flags[1].lower().split() if flags else []
     return Mail(message_id, account, f.name, f.role.value, sent_at, sender, subject,
-                in_reply_to=in_reply_to[-1] if in_reply_to else None, references=references), ""
+                in_reply_to=in_reply_to[-1] if in_reply_to else None, references=references,
+                answered=b"\\answered" in names, flagged=b"\\flagged" in names), ""
 
 
 def _body(raw: bytes) -> tuple[str | None, str | None]:

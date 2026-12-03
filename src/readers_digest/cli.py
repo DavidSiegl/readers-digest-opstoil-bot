@@ -166,7 +166,8 @@ def sync(store: Store, cfg: Config, rescan: bool = False) -> int:
             try:
                 password = imap.read_password(a.password_command)
                 results = imap.fetch(a, password, {f.name: None if rescan else store.cursor(a.name, f.name)
-                                                   for f in a.folders}, date.today(), cfg.sync)
+                                                   for f in a.folders}, date.today(),
+                                     previous_working_day(now).date(), cfg.sync)
             except SourceError as e:
                 failures.append(f"{a.name}: {e}")
                 continue
@@ -175,6 +176,7 @@ def sync(store: Store, cfg: Config, rescan: bool = False) -> int:
                     failures.append(f"{r.account}/{r.folder}: {r.failure}")
                     continue
                 new = store.record(r.mails, r.cursor)
+                store.update_flags(r.flags_only)
                 for why in r.skipped:
                     print(f"readers-digest: skipped {why}", file=sys.stderr)
                 how = f"backfill of {cfg.sync.backfill_days} days" if r.backfilled else "incremental"
