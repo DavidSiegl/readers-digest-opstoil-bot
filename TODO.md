@@ -106,3 +106,18 @@ Features a fuller version could have; none is started.
   `last_login` handles only a missing login mark, so a profile it may not
   `stat` raises PermissionError past the Teams failure banner. `check`
   reports it (review 11). Closed by moving that call into the `try`.
+- **A snooze ended by a state change stays stored.** `prune` drops a
+  snooze when its ticket goes, has gone, or its date is older than the
+  cut, but a for-good snooze whose ticket entered another state
+  (`Snooze.holds` is then False for good) stays until the ticket itself is
+  pruned. It changes no list or count; the table only keeps dead rows
+  (review 16). Closed by having `prune` also drop a snooze whose ticket's
+  `state_at` is later than the snooze's, compared as datetimes, since rows
+  stored before microseconds spell times differently.
+- **A ticket id holding `:` can clash with `TRACKER:ID`.** `snooze` and
+  `unsnooze` match TICKET against each ticket's id and `tracker:id`, so
+  the empty tracker's ticket `ABC:1` and tracker `ABC`'s ticket `1` both
+  match `ABC:1` and neither can be named (review 16). Rules' ticket
+  patterns are the reader's, so nothing stops such an id. Closed by a
+  separate `--tracker` option, or by preferring an exact `tracker:id`
+  match over a bare id.
