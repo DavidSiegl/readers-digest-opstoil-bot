@@ -15,7 +15,7 @@ reads the config or the environment on its own.
 ## Principles
 
 **Deterministic first.** Everything in the digest comes from subjects,
-headers and the rules in the config: which ticket a mail is about, its
+headers, the start of ticket notifications' text and the rules in the config: which ticket a mail is about, its
 state, whether it is open, new, stale or closed. A language model is an
 optional extra (`review`) that only adds tags next to mail; the digest is
 complete without it, and a wrong tag never changes a ticket.
@@ -47,7 +47,9 @@ same mail count it once.
 **A rule change re-reads the past.** The store keeps a fingerprint of the
 rules. Opened with different rules, it matches every stored subject again
 and refolds every ticket, so fixing a rule also fixes the mail it misread,
-with no rebuild command to remember.
+with no rebuild command to remember. That is why the start of a ticket
+notification's text (`head`) is kept as long as the mail, past
+`retention_days`: a rule's `body` pattern must be able to read it again.
 
 **Decisions at read time.** What counts as closed, in focus, stale or hidden
 is decided by `digest.collect` from the config when the digest is built,
@@ -58,8 +60,8 @@ not stored. Changing `[digest]` takes effect on the next `show`.
 | Module | What it owns |
 |---|---|
 | `config.py` | The TOML schema: defaults, validation (an unknown key is an error), and the dataclasses. |
-| `rules.py` | Matching a subject and sender against the rules, giving a `Match`. |
-| `imap.py` | One read-only IMAP session per account: cursors (UIDVALIDITY + last UID), backfill and overlap, bodies only for `mail` folders. |
+| `rules.py` | Matching a subject, sender and body start against the rules, giving a `Match`. |
+| `imap.py` | One read-only IMAP session per account: cursors (UIDVALIDITY + last UID), backfill and overlap, the text of `mail` folders' mail and the start of `tickets` folders'. |
 | `store.py` | The SQLite schema, recording mail and chats, folding tickets, cursors, run status per source, tags, announcements, prune. |
 | `text.py` | HTML mail and chat messages as plain text. |
 | `teams/commands.py` | The Teams side of `sync`, and `teams-login` and `teams-probe`; imports `teams/web.py` only when one runs. |

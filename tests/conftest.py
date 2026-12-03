@@ -49,10 +49,11 @@ def at(day: int, hour: int = 10, month: int = 11) -> datetime:
 
 
 def mail(subject: str, sent: datetime, mid: str | None = None, folder: str = "Tickets", sender: str = "t@example.com",
-         body: str | None = None) -> Mail:
+         body: str | None = None, head: str | None = None) -> Mail:
     """A mail as sync would hand it to the store; role follows the folder, as in CONFIG."""
     role = "tickets" if folder == "Tickets" else "mail"
-    return Mail(mid or f"<{subject}|{sent.isoformat()}@test>", "work", folder, role, sent, sender, subject, body)
+    return Mail(mid or f"<{subject}|{sent.isoformat()}@test>", "work", folder, role, sent, sender, subject, body,
+                head=head)
 
 
 @pytest.fixture

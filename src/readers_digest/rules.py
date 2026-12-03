@@ -9,10 +9,16 @@ model is needed. A rule's pattern names its parts with groups:
     (?P<state>…)     its state after this mail ("Open", "Resolved", …)
     (?P<category>…)  its queue, component or type: what the digest's focus filters on
 
-A rule gives a fixed `state` or `category` for a template that names
-neither. Any other named group, such as a repository, can fill in the rule's
-`url`. Rules are tried in the order the config lists them; the first that
-matches wins.
+A rule's optional `body` pattern reads the start of the mail's body, for
+systems that say a ticket's new state there rather than in the subject. Its
+groups `title`, `state` and `category` fill in what the subject's groups
+did not give, and a rule still matches when it does not match: the body
+only adds. A rule gives a fixed `state` or `category` for a template that
+names neither, used when its subject did not give it; never for a group its
+body pattern reads, since a mail whose body says nothing would then undo
+what an earlier body said. Any other named group of
+the subject, such as a repository, can fill in the rule's `url`. Rules are
+tried in the order the config lists them; the first that matches wins.
 """
 
 import hashlib
@@ -49,7 +55,8 @@ class Rule:
     sender: re.Pattern[str] | None = None
     # UPDATE or REMINDER.
     kind: Kind = Kind.UPDATE
-    # Used when `subject` has no group of that name, or the group did not take part in the match.
+    # Used when `subject` has no group of that name, or the group did not take
+    # part in the match. Never set together with a `body` group of that name.
     state: str | None = None
     category: str | None = None
     # The ticket's web page, a str.format template whose fields are groups of
@@ -60,11 +67,15 @@ class Rule:
     # that names none, so a config written before trackers existed folds its
     # tickets as it did then. Never contains ":" (Ticket.key relies on that).
     tracker: str = ""
+    # Searched in the start of the mail's body for the groups title, state and
+    # category, at least one of which it names; None reads only the subject.
+    # Only mail read from a tickets folder has its body's start kept (store.Mail.head).
+    body: re.Pattern[str] | None = None
 
 
 @dataclass(frozen=True)
 class Match:
-    """What a rule read from one subject."""
+    """What a rule read from one mail's subject and the start of its body."""
 
     rule: str
     kind: Kind
@@ -87,7 +98,8 @@ class Rules:
 
         Raises ValueError for a rule whose subject pattern has no `ticket`
         group, whose kind is neither UPDATE nor REMINDER, whose tracker
-        contains ":", or whose url is not
+        contains ":", whose body pattern names none of the groups title,
+        state and category or names one the rule also fixes, or whose url is not
         a format string of plain {name} fields, {ticket} among them, each
         naming a group of the subject pattern.
         """
@@ -98,15 +110,19 @@ class Rules:
                 raise ValueError(f"rule {r.name!r}: kind must be update or reminder, not {r.kind}")
             if ":" in r.tracker:
                 raise ValueError(f"rule {r.name!r}: tracker {r.tracker!r} must not contain ':'")
+            if r.body is not None:
+                _check_body(r.name, r.body, r.state, r.category)
             if r.url is not None:
                 _check_url(r.name, r.url, r.subject)
         self.rules = tuple(rules)
 
-    def match(self, subject: str, sender: str = "") -> Match | None:
-        """What the first rule matching `subject` and `sender` reads from it; None if none does.
+    def match(self, subject: str, sender: str = "", head: str = "") -> Match | None:
+        """What the first rule matching `subject` and `sender` reads from them and `head`; None if none does.
 
         `sender` is a From: header as the mail has it ("Name <addr>") or a
         bare address; a rule's sender pattern sees only address(sender).
+        `head` is the start of the mail's body as plain text, "" when it is
+        not known; it never decides whether a rule matches.
         """
         addr = address(sender)
         for r in self.rules:
@@ -115,17 +131,23 @@ class Rules:
             m = r.subject.search(subject)
             if m is None or not m["ticket"]:
                 continue
-            return Match(r.name, r.kind, r.tracker, m["ticket"].strip(), _group(m, "title"),
-                         _group(m, "state") or r.state, _group(m, "category") or r.category, _url(r.url, m))
+            found = (m, r.body.search(head) if r.body is not None else None)
+            return Match(r.name, r.kind, r.tracker, m["ticket"].strip(), _first(found, "title"),
+                         _first(found, "state") or r.state, _first(found, "category") or r.category, _url(r.url, m))
         return None
 
     @property
     def fingerprint(self) -> str:
         """Changes whenever a change to the rules could change what match() returns for some mail."""
         parts = [[r.name, r.subject.pattern, r.subject.flags, r.sender and r.sender.pattern,
-                  r.sender and r.sender.flags, r.kind, r.state, r.category, r.url, r.tracker]
+                  r.sender and r.sender.flags, r.kind, r.state, r.category, r.url, r.tracker,
+                  r.body and r.body.pattern, r.body and r.body.flags]
                  for r in self.rules]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+# The groups of a body pattern that Rules.match reads.
+_BODY_GROUPS = {"title", "state", "category"}
 
 
 def address(sender: str) -> str:
@@ -134,6 +156,19 @@ def address(sender: str) -> str:
     A header in which parseaddr finds no address gives the whole header, stripped and lower-case.
     """
     return parseaddr(sender)[1].lower() or sender.strip().lower()
+
+
+def _check_body(rule: str, body: re.Pattern[str], state: str | None, category: str | None) -> None:
+    """Raise ValueError unless `body` is as Rules() requires of the body pattern of the rule named `rule`.
+
+    `state` and `category` are that rule's fixed values.
+    """
+    if not _BODY_GROUPS & body.groupindex.keys():
+        raise ValueError(f"rule {rule!r}: body pattern names none of the groups {', '.join(sorted(_BODY_GROUPS))}")
+    for name, fixed in (("state", state), ("category", category)):
+        if fixed is not None and name in body.groupindex:
+            raise ValueError(f"rule {rule!r}: a fixed {name} cannot go with a body pattern that reads"
+                             f" one: a mail whose body names no {name} would set it")
 
 
 def _check_url(rule: str, url: str, subject: re.Pattern[str]) -> None:
@@ -168,6 +203,11 @@ def _url(template: str | None, m: re.Match[str]) -> str | None:
     if not all(values[f] for f in fields):
         return None
     return template.format_map(values)
+
+
+def _first(found: tuple[re.Match[str] | None, ...], name: str) -> str | None:
+    """The group `name` of the first match of `found` that gives it, as _group reads it; None when none does."""
+    return next((g for m in found if m is not None and (g := _group(m, name)) is not None), None)
 
 
 def _group(m: re.Match[str], name: str) -> str | None:

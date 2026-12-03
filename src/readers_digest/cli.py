@@ -66,6 +66,12 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("subject")
     m.add_argument("--from", dest="sender", default="", metavar="SENDER",
                    help="the sender: an address, or a whole From: value")
+    mb = m.add_mutually_exclusive_group()
+    mb.add_argument("--body", default="", metavar="TEXT",
+                    help="the body's plain text, for rules' body patterns, which sync applies to tickets folders'"
+                         " mail only")
+    mb.add_argument("--body-file", type=Path, default=None, metavar="PATH",
+                    help="read --body from PATH, plain text (not a whole .eml)")
 
     u = sub.add_parser("unparsed", help="list the unparsed mail of tickets folders, grouped by sender and the"
                                         " start of its subjects, for writing the rules it lacks")
@@ -98,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"readers-digest: {e}", file=sys.stderr)
         return EXIT_FAILED
     if args.command == "match":
-        return match(cfg, args.subject, args.sender)
+        return match(cfg, args.subject, args.sender, args.body, args.body_file)
     if args.command == "prune" and args.days < cfg.sync.backfill_days:
         p.error(f"--days must be at least [sync] backfill_days ({cfg.sync.backfill_days}): below that, sync"
                 f" --rescan would store it again")
@@ -240,9 +246,21 @@ def review(store: Store, cfg: Config, out: Path, since: datetime | None, quiet: 
     return EXIT_FAILED if err else EXIT_OK
 
 
-def match(cfg: Config, subject: str, sender: str) -> int:
-    """Print what the rules read from `subject`; EXIT_FAILED when no rule matches it."""
-    m = cfg.rules.match(subject, sender)
+def match(cfg: Config, subject: str, sender: str, body: str = "", body_file: Path | None = None) -> int:
+    """Print what the rules read from `subject`, `sender` and `body` (or the text of `body_file`, when given).
+
+    `body` is plain text, as sync takes from a mail's text or HTML part; it
+    is cut as imap.head cuts that of a tickets folder's mail, the only mail
+    whose body sync gives the rules. Returns
+    EXIT_FAILED when no rule matches, or body_file cannot be read.
+    """
+    if body_file is not None:
+        try:
+            body = body_file.read_text(errors="replace")
+        except OSError as e:
+            print(f"readers-digest: cannot read --body-file: {e}", file=sys.stderr)
+            return EXIT_FAILED
+    m = cfg.rules.match(subject, sender, imap.head(body))
     if m is None:
         print("no rule matches: in a tickets folder this mail counts as unparsed, in a mail folder it is new mail")
         return EXIT_FAILED

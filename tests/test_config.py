@@ -37,6 +37,8 @@ def test_defaults_and_derived_values(cfg):
     ("[[rule]]\nname = \"y\"\nsubject = \"(?P<ticket>x)\"\nurl = \"https://x/\"\n", "must contain {ticket}"),
     ("[[rule]]\nname = \"y\"\nsubject = \"(?P<ticket>x)\"\nurl = \"https://x/{repo}/{ticket}\"\n",
      "{repo} is not a group"),
+    ("[[rule]]\nname = \"y\"\nsubject = \"(?P<ticket>x)\"\nbody = \"(\"\n", "body: not a regular expression"),
+    ("[[rule]]\nname = \"y\"\nsubject = \"(?P<ticket>x)\"\nbody = \"(?P<status>x)\"\n", "body pattern names none"),
     ("[review]\nmask = [\"emails\"]\n", "mask: each must be one of email, phone, not 'emails'"),
     ("[review]\nmask_patterns = [\"(\"]\n", "mask_patterns: not a regular expression"),
 ])

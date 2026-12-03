@@ -17,7 +17,9 @@ password_command = ["pass", "show", "mail/work"]
 # password_command = ["secret-tool", "lookup", "service", "imap", "user", "alex@example.com"]
 
 # A "tickets" folder holds only ticket notifications: a mail no rule matches
-# is counted as unparsed (and its subject shown in the digest's footer).
+# is counted as unparsed (and its subject shown in the digest's footer). The
+# first 2000 characters of each one's text are kept as long as the mail, for
+# rules' `body` patterns.
 [[account.folder]]
 name = "Tickets"
 role = "tickets"
@@ -45,12 +47,22 @@ role = "mail"
 # tracker, and two systems that both number from 1 different ones. Rules that
 # name no tracker share one. Ids from one tracker must be unique within it:
 # see the GitHub example.
+# `body`, optional: a pattern searched in the first 2000 characters of the
+# text of a tickets folder's mail, for systems that say a ticket's new state
+# there. Its groups title, state and category (it needs one) fill in what
+# the subject's groups did not give; a rule whose subject matches still
+# matches when its body does not. A rule cannot also fix a state or category
+# its body reads: drop `state = "Open"` below when you add one, or a comment
+# without a status line would reopen the ticket. Start it with (?m) for ^
+# and $ to match at each line:
+#   body = '(?m)^Status: (?P<state>.+)$'
 # Try a rule with: readers-digest match "the subject" --from sender@example.com
+# (add --body "the text" or --body-file mail.txt for a body pattern)
 
 # Jira: "[JIRA] (OPS-1234) Disk full on db01", and when it batches a ticket's
 # updates, "[JIRA] Updates for OPS-1234: Disk full on db01". Jira's subjects
-# carry no status, so its tickets stay open until window_days hides them
-# (TODO.md, "A ticket's state must be in its subject").
+# carry no status, so without a `body` pattern its tickets stay open until
+# window_days hides them.
 [[rule]]
 name = "jira"
 subject = '^\[JIRA\] \((?P<ticket>(?P<category>[A-Z][A-Z0-9]+)-\d+)\) (?P<title>.+)$'
