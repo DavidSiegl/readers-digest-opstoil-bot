@@ -65,8 +65,9 @@ def profile_command(command: str, db: Path, settings: TeamsSettings) -> int:
             print(f"teams-login: logged in; the session is kept in {web.profile_dir(db)}")
         else:
             out = db.parent / "teams-probe.json"
-            n = web.probe(db, settings, out)
-            print(f"teams-probe: {n} chat and channel calls recorded in {out} (shapes only, no content)")
+            calls, writes = web.probe(db, settings, out)
+            print(f"teams-probe: {calls} chat and channel calls and {writes} writes recorded in {out}"
+                  " (shapes only, no content)")
     except (web.TeamsError, web.PlaywrightError, OSError) as e:  # OSError: the profile, teams-probe.json
         print(f"readers-digest: {command}: {failure_line(e)}", file=sys.stderr)
         return EXIT_FAILED
