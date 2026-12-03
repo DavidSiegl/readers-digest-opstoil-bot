@@ -314,15 +314,18 @@ class Window(Adw.ApplicationWindow):
 
         One command runs at a time; one asked for while another runs waits
         its turn, and runs whether those before it succeed or fail. One named
-        `what` that is running or queued already is not queued again.
+        `what` that is queued already moves to the end of the queue, so that
+        it runs after the commands asked for since (log_in_to_teams' sync
+        must follow its login); one asked for while it runs is queued to run
+        again, as what it reads may have changed since it started.
         say_last: on success, the toast shows the output's last line.
         """
-        if what == self.running or any(c.what == what for c in self.queued):
-            self.toast(f"{what} is {'running' if what == self.running else 'queued'} already")
-            return
-        self.queued.append(_Command(what, args, say_last))
+        waiting = [c for c in self.queued if c.what != what]
+        moved = len(waiting) < len(self.queued)
+        self.queued = [*waiting, _Command(what, args, say_last)]
         if self.running:
-            self.toast(f"{what} queued; it starts when {self.running} ends")
+            before = ", ".join([self.running, *(c.what for c in waiting)])
+            self.toast(f"{what} {'moved to the end of the queue' if moved else 'queued'}: it runs after {before}")
             self._busy(self.running)
             return
         self._next()
