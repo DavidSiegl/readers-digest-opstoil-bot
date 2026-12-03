@@ -181,6 +181,20 @@ def test_a_sync_that_finds_the_lock_busy_touches_nothing(home, capsys, monkeypat
     assert "nothing done" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["teams-login", "teams-probe"])
+def test_a_teams_profile_command_waits_for_a_sync_and_gives_up_without_opening_the_profile(home, capsys, monkeypatch,
+                                                                                          command):
+    """Sync's Teams part opens the same browser profile, which two Chromiums cannot share."""
+    from readers_digest import lock
+    from readers_digest.teams import commands
+
+    monkeypatch.setattr(cli, "SYNC_WAIT_S", 0)
+    monkeypatch.setattr(commands, "profile_command", lambda *a: pytest.fail("the profile opened during a sync"))
+    with lock.held(lock.path("sync"), 0, lambda s: None):
+        assert main(home, command) == 1
+    assert "sync still in use" in capsys.readouterr().err
+
+
 def test_a_sync_that_gets_the_lock_expires_text_older_than_retention_days(home, monkeypatch):
     with (home / "config.toml").open("a") as f:
         f.write("\n[sync]\nretention_days = 3\n")
