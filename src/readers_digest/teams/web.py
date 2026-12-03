@@ -92,6 +92,18 @@ def last_login(db: Path) -> datetime | None:
         return None
 
 
+def chromium_installed() -> bool:
+    """Whether Playwright's Chromium is installed, the full browser teams-login starts; starts no browser.
+
+    A headless browser() starts Chromium's headless shell instead, which
+    `playwright install chromium` installs with it but this does not look
+    for (TODO.md). Raises PlaywrightError, or OSError, when Playwright's
+    driver cannot start.
+    """
+    with sync_playwright() as p:
+        return Path(p.chromium.executable_path).exists()
+
+
 @contextmanager
 def browser(db: Path, settings: TeamsSettings, headed: bool = False) -> Iterator[BrowserContext]:
     """The Teams profile of `db`, open in Chromium, closed when the block ends; writes to the chat service fail.

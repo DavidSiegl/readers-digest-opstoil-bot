@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from readers_digest import ARCHIVE, EXIT_FAILED, EXIT_OK, __version__, failure_line, imap, lock, notify, write_private
+from readers_digest import check as check_
 from readers_digest import config as config_
 from readers_digest import review as review_
 from readers_digest import unparsed as unparsed_
@@ -90,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--hidden", action="store_true", help="start in the tray, e.g. at login")
     g.add_argument("--check", action="store_true", help="only check that the window can start: exit 0 if it can")
 
+    sub.add_parser("check", help="test the setup: the config, each account's password, login and folders, Teams,"
+                                 " the review command; reads no mail")
     sub.add_parser("teams-login", help="log in to Teams in the tool's own browser profile (opens a window)")
     sub.add_parser("teams-probe", help="for development: record the shape of Teams' chat calls, no content,"
                                        " into teams-probe.json next to the state db")
@@ -98,6 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "gui":
         # The window loads the config and opens the db itself, in its own process.
         return gui(args.config, args.db, args.hidden, args.check)
+    if args.command == "check":
+        # check reports a config that does not load as one of its failures.
+        return check_.run(args.config or config_.default_path(), args.db or default_path())
     try:
         cfg = config_.load(args.config or config_.default_path())
     except ConfigError as e:

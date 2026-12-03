@@ -12,7 +12,8 @@ from readers_digest import EXIT_FAILED, EXIT_OK, failure_line
 from readers_digest.config import TeamsSettings
 from readers_digest.store import Source, Store
 
-_NO_EXTRA = "Playwright is not installed: install the `teams` extra, then run `playwright install chromium`"
+# Why a Teams command cannot run without the `teams` extra; check says it too.
+NO_EXTRA = "Playwright is not installed: install the `teams` extra, then run `playwright install chromium`"
 
 
 def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
@@ -32,7 +33,7 @@ def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
     try:
         from readers_digest.teams import web
     except ImportError:
-        return failed(_NO_EXTRA)
+        return failed(NO_EXTRA)
     if web.last_login(db) is None:
         return failed("no Teams login yet: run readers-digest teams-login")
     try:
@@ -56,7 +57,7 @@ def profile_command(command: str, db: Path, settings: TeamsSettings) -> int:
     try:
         from readers_digest.teams import web
     except ImportError:
-        print(f"readers-digest: {command}: {_NO_EXTRA}", file=sys.stderr)
+        print(f"readers-digest: {command}: {NO_EXTRA}", file=sys.stderr)
         return EXIT_FAILED
     try:
         if command == "teams-login":
