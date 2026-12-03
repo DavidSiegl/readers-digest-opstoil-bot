@@ -156,7 +156,8 @@ def _banners(d: Digest, t) -> tuple[str, ...]:
 def _tickets(d: Digest, t) -> Page:
     new = {x.key for x in d.new}
     stale = {x.key for x in d.stale}
-    groups = [Group(f"New since {t(d.since)}", tuple(_open_row(x, d, new, stale) for x in d.new))]
+    groups = [Group(f"New since {t(d.since)}", tuple(_open_row(x, d, new, stale) for x in d.new)),
+              Group(f"Changed since {t(d.since)}", tuple(_open_row(x, d, new, stale) for x in d.changed))]
     groups += [Group(clean(state) if state else "State unknown", tuple(_open_row(x, d, new, stale) for x in xs))
                for state, xs in d.open_by_state]
     groups.append(Group(stale_heading(d.settings),

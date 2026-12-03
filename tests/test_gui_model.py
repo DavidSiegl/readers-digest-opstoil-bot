@@ -61,6 +61,15 @@ def _page(v: model.View, name: str) -> model.Page:
     return next(p for p in v.pages if p.name == name)
 
 
+def test_tickets_page_has_a_group_of_open_tickets_whose_state_changed_since(store):
+    store.record([_mail("<1@x>", "[T-1] Disk full is Open", NOW - timedelta(days=3)),
+                  _mail("<2@x>", "[T-1] Disk full is Working", NOW - timedelta(hours=3))])
+    titles = [g.title for g in _page(_view(store), "tickets").groups]
+    assert titles[:2] == ["New since 24.11. 12:00", "Changed since 24.11. 12:00"]
+    [row] = _page(_view(store), "tickets").groups[1].rows
+    assert row.key == "ticket::T-1" and row.subtitle.startswith("Working")
+
+
 def test_tickets_page_groups_new_state_and_closed_with_links(store):
     store.record([
         _mail("<1@x>", "[T-1] Disk full is Open", NOW - timedelta(hours=2)),

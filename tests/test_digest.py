@@ -85,6 +85,27 @@ def test_each_category_has_its_own_stale_and_window_days(store):
     assert "Not shown: 1 open ticket with no mail within their category's window" in text
 
 
+def test_an_open_ticket_whose_state_changed_since_is_listed_once_under_changed_since(store, cfg):
+    store.record([
+        mail("[OPS-1] moved is now Open", at(1)), mail("[OPS-1] moved is now In Progress", at(3, 9)),
+        mail("[OPS-2] early is now Open", at(1)), mail("[OPS-2] early is now Blocked", at(2, 9)),
+        mail("[OPS-3] same is now Open", at(1)), mail("[OPS-3] same is now Open", at(3)),
+        mail("[OPS-4] fresh is now Open", at(3)), mail("[OPS-4] fresh is now Blocked", at(3, 11)),
+        mail("[OPS-5] done is now Open", at(1)), mail("[OPS-5] done is now Closed", at(3)),
+        mail("[OPS-6] named is now Waiting", at(2, 12)),
+        mail("[OPS-6] named", at(1)),
+    ])
+    d = collect(store, cfg, at(2, 10), at(4))
+    assert ids(d.changed) == ["OPS-6", "OPS-1"]
+    text = format_digest(d, UTC)
+    section = text.split("## Changed since 2026-11-02 10:00 (2)\n\n")[1].split("\n\n")[0]
+    assert section.splitlines() == [
+        "- [OPS-6](<https://tracker.example.com/OPS-6>) · named · OPS · Waiting since 2026-11-02 12:00",
+        "- [OPS-1](<https://tracker.example.com/OPS-1>) · moved · OPS · In Progress since 2026-11-03 09:00",
+    ]
+    assert text.index("## New since") < text.index("## Changed since") < text.index("## Stale")
+
+
 def test_tickets_closed_since_are_listed_and_older_closed_ones_are_not(store, cfg):
     store.record([
         mail("[OPS-1] early is now Closed", at(1)),
