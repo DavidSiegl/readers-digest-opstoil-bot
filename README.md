@@ -104,7 +104,7 @@ None.
 
 It is a command-line tool with an optional GTK window and tray icon; the
 window is called Toil Digest. The core needs nothing but the standard
-library of Python 3.12 or later.
+library of Python 3.12 or later; the tests run on 3.12 alone.
 
 ## What it never does
 
@@ -142,8 +142,8 @@ uv tool install './readers_digest_opstoil_bot-<version>-py3-none-any.whl[teams]'
 ```
 
 Or, with nothing to install, download `readers-digest.pyz` from a release:
-one file that any Python 3.12 or later runs, the window included, but not
-Teams, which needs Playwright and its browser.
+one file that any Python 3.12 or later runs (tested on 3.12), the window
+included, but not Teams, which needs Playwright and its browser.
 
 ```sh
 chmod +x readers-digest.pyz && ./readers-digest.pyz --version   # or: python3 readers-digest.pyz --version
