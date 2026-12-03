@@ -106,6 +106,13 @@ def test_a_repeated_state_keeps_when_it_was_entered(store):
     assert store.tickets()[0].state_at == at(1)
 
 
+def test_a_state_spelled_in_another_case_keeps_when_it_was_entered_and_takes_the_new_spelling(store):
+    store.record([mail("[OPS-1] x is now In Progress", at(1)), mail("Reminder: OPS-1", at(2)),
+                  mail("[OPS-1] x is now in progress", at(3))])
+    [t] = store.tickets()
+    assert (t.state, t.state_at, t.reminders) == ("in progress", at(1), 1)
+
+
 def test_unmatched_mail_is_unparsed_in_tickets_folders_and_mail_in_mail_folders(store):
     store.record([mail("Weekly report", at(1)), mail("Lunch?", at(2), folder="INBOX", body="12:00?")])
     assert store.unparsed(5) == (1, ["Weekly report"])

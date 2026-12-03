@@ -68,6 +68,7 @@ def test_tickets_page_has_a_group_of_open_tickets_whose_state_changed_since(stor
     assert titles[:2] == ["New since 24.11. 12:00", "Changed since 24.11. 12:00"]
     [row] = _page(_view(store), "tickets").groups[1].rows
     assert row.key == "ticket::T-1" and row.subtitle.startswith("Working")
+    assert model.Badge("changed 3h ago") in row.badges
 
 
 def test_tickets_page_groups_new_state_and_closed_with_links(store):

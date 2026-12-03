@@ -131,7 +131,7 @@ class Digest:
 
 
 def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_only: bool = True) -> Digest:
-    """The digest of what `store` holds, as of `now`, with "new" meaning at or after `since`.
+    """The digest of what `store` holds, as of `now`: tickets new, changed or closed, and mail, at or after `since`.
 
     With focus_only, a ticket whose category DigestSettings.focus does not
     find is left out of every list; one with no category yet stays in.
@@ -343,8 +343,8 @@ def _short_line(x: Ticket, d: Digest) -> str:
 
 
 def _changed_line(x: Ticket, d: Digest, t: Callable[[datetime], str]) -> str:
-    # Digest.changed holds only tickets with a state_at.
-    return f"{_short_line(x, d)} since {t(x.state_at)}" if x.state_at else _short_line(x, d)
+    assert x.state_at is not None, "Digest.changed holds only tickets with a state_at"
+    return f"{_short_line(x, d)} since {t(x.state_at)}"
 
 
 def _mail_line(x: Thread, d: Digest, t: Callable[[datetime], str]) -> str:

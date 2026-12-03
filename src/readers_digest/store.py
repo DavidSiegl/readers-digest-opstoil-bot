@@ -173,8 +173,10 @@ CREATE TABLE IF NOT EXISTS meta (
 # this raised, an added table or index too: an open that finds this version
 # and unchanged rules runs none of SCHEMA. A change to a table that exists
 # also needs a step in _upgrade that takes an older db's rows there; an added
-# one needs none, since _upgrade runs SCHEMA on any older db.
-SCHEMA_VERSION = 7
+# one needs none, since _upgrade runs SCHEMA on any older db. A change to how
+# _fold reads mail needs it raised too, since an upgrade refolds every ticket:
+# version 8 has a state spelled in another case keep its state_at.
+SCHEMA_VERSION = 8
 
 
 @dataclass(frozen=True)
@@ -803,6 +805,9 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
 
     The latest mail that names a title, category or state wins for each,
     so a mail read late changes nothing if a newer one says otherwise.
+    state_at is when the ticket entered its state: a state spelled only in
+    another case is the same one, as the digest groups them, and changes
+    the spelling alone.
     """
     title = category = state = state_at = None
     reminders = 0
@@ -811,8 +816,10 @@ def _fold(tid: str, history: list[sqlite3.Row]) -> tuple:
         category = r["category"] or category
         if r["kind"] == Kind.REMINDER.value:
             reminders += 1
-        elif r["state"] is not None and r["state"] != state:
+        elif r["state"] is not None and (state is None or r["state"].casefold() != state.casefold()):
             state, state_at, reminders = r["state"], r["sent_at"], 0
+        elif r["state"] is not None:
+            state = r["state"]
     first, last = history[0], history[-1]
     return (tid, last["url"], title, category, state, state_at, first["sent_at"], last["sent_at"], reminders)
 
