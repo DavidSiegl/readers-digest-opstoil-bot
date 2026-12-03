@@ -155,6 +155,10 @@ def test_clean_keeps_text_from_others_on_one_line():
     assert sender_name("") == "(no sender)"
 
 
+def test_clean_drops_control_characters_that_a_terminal_would_obey():
+    assert clean("Ticket \x1b]0;pwned\x07\x1b[2J done\x9b") == "Ticket ]0;pwned [2J done"
+
+
 def test_format_digest_renders_every_section(store):
     cfg = make_config("[teams]\nenabled = true\n")
     store.record([mail("[OPS-1] new one", at(3)), mail("[OPS-2] x is now Done", at(3)), mail("Weekly report", at(3)),

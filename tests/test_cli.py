@@ -52,8 +52,11 @@ def test_unparsed_prints_groups_largest_first_with_two_examples(home, cfg, capsy
         "       Weekly report\n")
     assert main(home, "unparsed", "--days", "5") == 0
     assert "Weekly" not in capsys.readouterr().out
-    assert main(home, "unparsed", "--days", "0") == 0
-    assert capsys.readouterr().out == "no unparsed mail in the last 0 days\n"
+    assert main(home, "unparsed", "--days", "1") == 0
+    assert capsys.readouterr().out == "no unparsed mail in the last 1 day\n"
+    for days in ("0", "-3", "x"):
+        with pytest.raises(SystemExit):
+            main(home, "unparsed", "--days", days)
 
 
 def test_a_missing_config_exits_1(home, capsys):

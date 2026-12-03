@@ -30,3 +30,9 @@ def test_a_subject_sharing_no_first_word_is_its_own_group_and_subjects_are_one_l
 
 def test_no_mail_gives_no_groups():
     assert group([]) == []
+
+
+def test_a_repeated_subject_stays_in_its_template_s_group():
+    mails = [mail("[JIRA] (OPS-1) Disk full", at(d)) for d in (1, 2, 3)]
+    mails += [mail("[JIRA] (OPS-2) Backup late", at(4)), mail("[JIRA] (OPS-3) Cert", at(5))]
+    assert [(g.prefix, len(g.subjects)) for g in group(mails)] == [("[JIRA]", 5)]

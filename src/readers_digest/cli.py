@@ -9,6 +9,7 @@ import importlib.util
 import os
 import sys
 from collections.abc import Callable
+from itertools import groupby
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -69,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
 
     u = sub.add_parser("unparsed", help="list the unparsed mail of tickets folders, grouped by sender and the"
                                         " start of its subjects, for writing the rules it lacks")
-    u.add_argument("--days", type=int, default=None, metavar="N", help="only mail of the last N days (default: all"
+    u.add_argument("--days", type=_days, default=None, metavar="N", help="only mail of the last N days (default: all"
                                                                        " the state db holds)")
 
     pr = sub.add_parser("prune", help="delete what has been quiet for N days from the state db, then shrink it")
@@ -260,17 +261,16 @@ def unparsed(store: Store, days: int | None) -> int:
     since = None if days is None else _now() - timedelta(days=days)
     groups = unparsed_.group(store.unparsed_mail(since))
     if not groups:
-        print("no unparsed mail" + ("" if days is None else f" in the last {days} days"))
+        print("no unparsed mail" + ("" if days is None else f" in the last {days} day{'s' if days != 1 else ''}"))
         return EXIT_OK
-    sender = None
-    for g in groups:
-        if g.sender != sender:
-            sender = g.sender
-            n = sum(len(h.subjects) for h in groups if h.sender == sender)
-            print(f"{sender or '(no sender)'}: {n} mail{'s' if n != 1 else ''}")
-        print(f"  {len(g.subjects)}  {g.prefix or '(no subject)'}")
-        for s in g.subjects[:UNPARSED_EXAMPLES]:
-            print(f"       {s or '(no subject)'}")
+    for sender, it in groupby(groups, key=lambda g: g.sender):
+        of_sender = list(it)
+        n = sum(len(g.subjects) for g in of_sender)
+        print(f"{sender or '(no sender)'}: {n} mail{'s' if n != 1 else ''}")
+        for g in of_sender:
+            print(f"  {len(g.subjects)}  {g.prefix or '(no subject)'}")
+            for s in g.subjects[:UNPARSED_EXAMPLES]:
+                print(f"       {s or '(no subject)'}")
     return EXIT_OK
 
 
@@ -339,6 +339,16 @@ def _gui_path() -> Path:
 
 def _now() -> datetime:
     return datetime.now().astimezone()
+
+
+def _days(s: str) -> int:
+    try:
+        n = int(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number of days: {s!r}") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, not {n}")
+    return n
 
 
 def _timestamp(s: str) -> datetime:

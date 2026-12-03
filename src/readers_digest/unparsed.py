@@ -42,16 +42,23 @@ def group(mails: Iterable[Mail]) -> list[Group]:
         by_sender[address(m.sender)].append(clean(m.subject))
     out = []
     for sender, subjects in sorted(by_sender.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        # Over distinct subjects: a ticket system resends one subject on
+        # every update, and copies share all their words with each other.
+        distinct = list(dict.fromkeys(subjects))
+        prefix = dict(zip(distinct, _prefixes(distinct), strict=True))
         groups: dict[str, list[str]] = defaultdict(list)
-        for subject, prefix in zip(subjects, _prefixes(subjects), strict=True):
-            groups[prefix].append(subject)
+        for subject in subjects:
+            groups[prefix[subject]].append(subject)
         ranked = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-        out += [Group(sender, prefix, tuple(ss)) for prefix, ss in ranked]
+        out += [Group(sender, p, tuple(ss)) for p, ss in ranked]
     return out
 
 
 def _prefixes(subjects: list[str]) -> list[str]:
-    """Each subject's longest word-prefix that another of `subjects` starts with too; the whole subject if none."""
+    """Each subject's longest word-prefix that another of `subjects` starts with too; the whole subject if none.
+
+    `subjects` holds no subject twice.
+    """
     words = [s.split() for s in subjects]
     shared = [0] * len(words)
     # In word order, the subject sharing the longest prefix with a given one
