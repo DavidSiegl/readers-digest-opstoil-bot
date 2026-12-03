@@ -208,7 +208,10 @@ have to write yourself:
   a version before 0.7.0 have no body start until `sync --rescan` reads them
   again, which fills it in for those within `backfill_days`.
 - **Focus.** `[digest] focus` is a regular expression on the category, so the
-  digest shows only your team's queues; `show --all` shows every ticket.
+  digest shows only your team's queues; `focus_assignee`, one on the assignee
+  a rule reads with an `assignee` group, shows only what is assigned to you.
+  With both, a ticket must pass both; one whose category or assignee is not
+  known yet passes that filter. `show --all` shows every ticket.
 
 Then:
 

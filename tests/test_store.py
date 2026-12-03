@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, timedelta
 
 import pytest
-from conftest import ALERT_REMINDER_RULE, ALERT_RULE, CONFIG, at, mail, make_config
+from conftest import ALERT_REMINDER_RULE, ALERT_RULE, CONFIG, at, mail, make_config, with_assignee
 
 from readers_digest.digest import collect, format_digest
 from readers_digest.store import SCHEMA_VERSION, Cursor, Snooze, Source, Store, Tag, Ticket
@@ -202,7 +202,8 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The columns each schema version added, as (table, column), newest first.
-ADDED_COLUMNS = {11: (("run", "error_wants_login"),), 10: (("message", "section"), ("ticket", "section")),
+ADDED_COLUMNS = {12: (("message", "assignee"), ("ticket", "assignee")), 11: (("run", "error_wants_login"),),
+                 10: (("message", "section"), ("ticket", "section")),
                  6: (("message", "gone"),),
                  5: (("message", "answered"), ("message", "flagged")),
                  4: (("message", "in_reply_to"), ("message", "refs"), ("message", "thread_id")),
@@ -227,6 +228,23 @@ def downgrade(db, version: int) -> None:
     con.execute(f"PRAGMA user_version = {version}")
     con.commit()
     con.close()
+
+
+def test_a_ticket_keeps_the_assignee_its_newest_mail_naming_one_gives(tmp_path):
+    with Store(tmp_path / "state.db", make_config(base=with_assignee()).rules) as s:
+        s.record([mail("[OPS-1] Disk full", at(1), head="Assignee: Kim"),
+                  mail("[OPS-1] Disk full", at(2), head="Assignee: Sam"),
+                  mail("[OPS-1] Disk full", at(3), head="Kim commented")])
+        assert [t.assignee for t in s.tickets()] == ["Sam"]
+
+
+def test_a_version_11_db_gives_its_tickets_their_assignees(tmp_path):
+    db, rules = tmp_path / "state.db", make_config(base=with_assignee()).rules
+    with Store(db, rules) as s:
+        s.record([mail("[OPS-1] Disk full", at(1), head="Assignee: Kim")])
+    downgrade(db, 11)
+    with Store(db, rules) as s:
+        assert [t.assignee for t in s.tickets()] == ["Kim"]
 
 
 def test_a_version_10_db_keeps_its_failures_wanting_no_login(tmp_path, cfg):

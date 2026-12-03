@@ -13,7 +13,7 @@ from datetime import datetime
 from functools import partial
 
 from readers_digest.config import Config
-from readers_digest.digest import Digest, clean, collect, opening_key
+from readers_digest.digest import Digest, clean, collect, focus_known, opening_key
 from readers_digest.store import Source, Store, Ticket
 from readers_digest.teams.chat import review_key, to_me
 
@@ -47,8 +47,8 @@ def decide(store: Store, cfg: Config, since: datetime, now: datetime) -> tuple[s
             keys.append(key)
 
     d = collect(store, cfg, since, now)
-    # Only tickets known to be in focus: one of unknown category is in the digest, not worth a popup.
-    known = [t for t in d.new if t.category is not None or cfg.digest.focus is None]
+    # Only tickets known to be in focus: one of unknown category or assignee is in the digest, not worth a popup.
+    known = [t for t in d.new if focus_known(t, cfg.digest)]
     # (what N of them are called, the keys announcing them with their names), in the order the line names them.
     news: list[tuple[Callable[[int], str], dict[str, str]]] = [(_new_tickets, {t.key: t.id for t in known})]
     news += [(partial(_opened, sec.title), _openings(sec.open, d, cfg)) for sec in d.sections]
@@ -80,7 +80,7 @@ def _openings(tickets: list[Ticket], d: Digest, cfg: Config) -> dict[str, str]:
     out = {}
     for t in tickets:
         key = opening_key(t, d)
-        if key is not None and (t.category is not None or cfg.digest.focus is None):
+        if key is not None and focus_known(t, cfg.digest):
             out[key] = t.id
     return out
 

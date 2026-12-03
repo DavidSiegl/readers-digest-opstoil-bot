@@ -1,6 +1,6 @@
 import subprocess
 
-from conftest import ALERT_RULE, CONFIG, at, mail, make_config
+from conftest import ALERT_RULE, CONFIG, at, mail, make_config, with_assignee
 
 from readers_digest.notify import decide, send
 from readers_digest.store import Source, Store
@@ -32,6 +32,14 @@ def test_new_focus_tickets_with_a_known_category_are_announced_once(store, cfg):
     assert run(store, cfg, at(6), since=at(2)) is None
     store.record([mail("[OPS-5] another", at(6))])
     assert run(store, cfg, at(7), since=at(2)) == "1 new ticket (OPS-5)"
+
+
+def test_with_focus_assignee_only_new_tickets_known_to_be_the_readers_are_announced(tmp_path):
+    cfg = make_config("focus_assignee = '^kim$'\n", base=with_assignee())
+    with Store(tmp_path / "state.db", cfg.rules) as s:
+        s.record([mail("[OPS-1] mine", at(3), head="Assignee: Kim"),
+                  mail("[OPS-2] theirs", at(3), head="Assignee: Sam"), mail("[OPS-3] nobody's yet", at(3))])
+        assert run(s, cfg, at(5), since=at(2)) == "1 new ticket (OPS-1)"
 
 
 def test_more_than_three_new_tickets_are_summed_up(store, cfg):

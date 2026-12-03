@@ -37,6 +37,7 @@ role = "mail"
 #   (?P<title>…)     its title
 #   (?P<state>…)     its state after this mail
 #   (?P<category>…)  its queue, component or project, for [digest] focus
+#   (?P<assignee>…)  who it is assigned to, for [digest] focus_assignee
 # Patterns are Python regular expressions, matched case-insensitively.
 # In TOML, write them in '…' (literal strings) so backslashes stay as they are.
 # `url`, optional: the ticket's web page. {ticket} is replaced by the id, and
@@ -49,7 +50,7 @@ role = "mail"
 # see the GitHub example.
 # `body`, optional: a pattern searched in the first 2000 characters of the
 # text of a tickets folder's mail, for systems that say a ticket's new state
-# there. Its groups title, state and category (it needs one) fill in what
+# there. Its groups title, state, category and assignee (it needs one) fill in what
 # the subject's groups did not give; a rule whose subject matches still
 # matches when its body does not. A rule cannot also fix a state or category
 # its body reads: drop `state = "Open"` below when you add one, or a comment
@@ -136,6 +137,9 @@ url = "https://helpdesk.example.com/requests/{ticket}"
 # Only tickets whose category this finds (or whose category is unknown) are
 # shown, unless `show --all`. Leave it out to show every ticket.
 focus = '^(OPS|Helpdesk)$'
+# The same on the assignee, for rules that read one; with both, a ticket must
+# pass both, and one whose assignee is unknown passes this one.
+# focus_assignee = '^Kim Doe$'
 # A mail moving a ticket from one of these states to one not listed reopens
 # it: its line says "reopened 2×" while such mail is within window_days.
 # closed_states = ["closed", "done", "resolved"]

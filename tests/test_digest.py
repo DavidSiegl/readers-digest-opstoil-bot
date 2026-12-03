@@ -1,19 +1,22 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
-from conftest import ALERT_RULE, CONFIG, at, mail, mail_key, make_config, tag_thread, thread
+import pytest
+from conftest import ALERT_RULE, CONFIG, at, mail, mail_key, make_config, tag_thread, thread, with_assignee
 
 from readers_digest.digest import (
     Thread,
     clean,
     collect,
+    focus_known,
     format_digest,
+    in_focus,
     mail_group,
     previous_working_day,
     sender_name,
     threads,
 )
-from readers_digest.store import Source, Store, Tag
+from readers_digest.store import Source, Store, Tag, Ticket
 
 
 def ids(tickets):
@@ -60,6 +63,34 @@ def test_focus_hides_other_categories_but_keeps_unknown_ones(store, cfg):
     everything = collect(store, cfg, at(1), at(2), focus_only=False)
     assert "DEV-1" in [t.id for _, ts in everything.open_by_state for t in ts]
     assert format_digest(everything, UTC).startswith("# All tickets, ")
+
+
+# (category, assignee) of a ticket -> (in_focus, focus_known) under focus '^OPS$' and focus_assignee '^kim$'.
+@pytest.mark.parametrize("category, assignee, focused, known", [
+    ("OPS", "Kim", True, True), ("OPS", "Sam", False, True), ("DEV", "Kim", False, True),
+    ("OPS", None, True, False), (None, "Kim", True, False), (None, None, True, False), ("DEV", None, False, False),
+])
+def test_a_ticket_is_in_focus_when_each_focus_finds_it_or_does_not_know(category, assignee, focused, known):
+    s = make_config("focus_assignee = '^kim$'\n").digest
+    t = replace(Ticket("", "OPS-1", None, None, category, None, None, at(1), at(1), 0), assignee=assignee)
+    assert (in_focus(t, s), focus_known(t, s)) == (focused, known)
+
+
+@pytest.mark.parametrize("category, assignee", [("DEV", None), (None, "Sam"), ("DEV", "Sam")])
+def test_without_a_focus_every_ticket_is_in_it_and_known_to_be(category, assignee):
+    s = make_config().digest
+    s = replace(s, focus=None)
+    t = replace(Ticket("", "OPS-1", None, None, category, None, None, at(1), at(1), 0), assignee=assignee)
+    assert in_focus(t, s) and focus_known(t, s)
+
+
+def test_focus_assignee_leaves_out_tickets_assigned_to_others(tmp_path):
+    cfg = make_config("focus_assignee = '^kim$'\n", base=with_assignee())
+    with Store(tmp_path / "state.db", cfg.rules) as s:
+        s.record([mail("[OPS-1] mine", at(1), head="Assignee: Kim"),
+                  mail("[OPS-2] theirs", at(1), head="Assignee: Sam"), mail("[OPS-3] nobody's yet", at(1))])
+        d = collect(s, cfg, at(1), at(2))
+    assert sorted(t.id for _, ts in d.open_by_state for t in ts) == ["OPS-1", "OPS-3"]
 
 
 def test_quiet_tickets_are_stale_and_quieter_ones_leave_the_window_and_are_counted(store, cfg):

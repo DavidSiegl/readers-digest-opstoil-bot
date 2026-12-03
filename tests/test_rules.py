@@ -126,6 +126,14 @@ def test_a_rule_matches_on_its_subject_alone_when_its_body_pattern_does_not():
     assert rules.match("nothing", head="Status: Closed") is None
 
 
+def test_an_assignee_is_read_from_the_subject_or_else_from_the_body():
+    rules = Rules([rule(pattern=r"^\[(?P<ticket>T-\d+)\] (?P<title>.+?)(?: \(@(?P<assignee>\w+)\))?$",
+                        body=re.compile(r"^Assignee: (?P<assignee>.+)$", re.MULTILINE))])
+    assert rules.match("[T-1] Disk full (@kim)", head="Assignee: Sam").assignee == "kim"
+    assert rules.match("[T-1] Disk full", head="Hello\nAssignee: Sam").assignee == "Sam"
+    assert rules.match("[T-1] Disk full").assignee is None
+
+
 def test_a_body_pattern_must_name_a_group_it_can_fill_in():
     with pytest.raises(ValueError, match="body pattern names none"):
         Rules([rule(body=re.compile(r"Status: (?P<status>\w+)"))])
