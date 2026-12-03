@@ -67,3 +67,12 @@ Features a fuller version could have; none is started.
   to queues. In Jira or GitHub the
   project says little; the assignee says who has to act. Closed, if wanted,
   by an `assignee` group that focus can also match.
+- **Release notes can outgrow what a release accepts.** `scripts/release`
+  (rendered from agent-estate v0.3.1) caps the notes at 150 subjects, not
+  bytes, and passes them as one `--notes` argument: long or non-ASCII
+  subjects can pass Linux's 128 KiB argument limit or GitHub's 125,000
+  characters, and `publish` then fails on every push to main with no
+  fallback. Its escape also leaves `$` out, which GitHub renders as math,
+  and four nits (review 04 F3-F6: the header's fallbacks and lost compare
+  link, two unchecked writes). Template code: closed by agent-estate's
+  `.scratch/template-ci/issues/03` and a `copier update`.

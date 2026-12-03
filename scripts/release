@@ -37,7 +37,13 @@
 #       (accepted: agent-estate's docs/adr/0002-release-token-on-the-untrusted-agent.md).
 #       Fails, creating nothing, where due fails; and, with scripts/package, when
 #       dist/release/ holds no file, a directory, or a name with a `#` (which gh reads as
-#       a label).
+#       a label). The release notes name each commit since the latest release by its
+#       subject, merges left out, so a commit pushed to main without a pull request is
+#       named too: the newest NOTES_MAX of them, then a count of the rest. The latest
+#       release's tag is fetched from origin when the clone lacks it. A first release, one
+#       whose latest release's tag neither has, or one from a shallow clone, which holds
+#       only some of the commits, gets GitHub's generated notes, which name merged pull
+#       requests only.
 #
 # The release version is read at the commit (HEAD, TARGET), not from the work tree, from
 # the first of these files to hold one there; `raised` names the tool that raises it
@@ -259,7 +265,8 @@ raised() {
 }
 
 # Returns 0 when release v$version is due, as `due` says, 1 when it exists; exits 2 on
-# any other outcome, saying why. version_at must have set $file and $version.
+# any other outcome, saying why. version_at must have set $file and $version. When it
+# returns 0, $latest holds the latest release's tag, empty when there is none.
 is_due() {
     err=$(mktemp) || fail "cannot make a temporary file"
     trap 'rm -f "$err"' EXIT
@@ -322,8 +329,50 @@ publish() {
         set -f
         [ $# -gt 0 ] || fail "dist/release/ holds no file; run scripts/package first"
     fi
-    gh release create "$tag" "$@" --target "$(git rev-parse HEAD)" --title "$tag" \
-        --generate-notes
+    # The whole call: the tag, the assets, and the notes the header describes.
+    set -- "$tag" "$@" --target "$(git rev-parse HEAD)" --title "$tag"
+    if [ -n "$latest" ] && notes=$(notes_since "$latest") && [ -n "$notes" ]; then
+        set -- "$@" --notes "$notes"
+    else
+        set -- "$@" --generate-notes
+    fi
+    gh release create "$@"
+}
+
+# The most commits the release notes name. GitHub refuses a release body over 125,000
+# characters, and Linux an argument over 128 KiB; 150 subjects stay under both while they
+# average under 800 characters with their escapes.
+NOTES_MAX=150
+
+# Prints the release notes for the commits from release tag $1 to HEAD, as the header
+# says, one Markdown list item each. Returns 1, saying why on standard error, when the
+# clone is shallow, $1 is neither in it nor fetchable from origin, or git or sed fails.
+notes_since() {
+    shallow=$(git rev-parse --is-shallow-repository) || return 1
+    if [ "$shallow" = true ]; then
+        echo "scripts/release: a shallow clone lacks commits, so GitHub writes the notes" >&2
+        return 1
+    fi
+    if ! git rev-parse -q --verify "refs/tags/$1^{commit}" >/dev/null &&
+        ! git fetch --quiet --no-tags origin "refs/tags/$1:refs/tags/$1"; then
+        echo "scripts/release: cannot fetch $1, so GitHub writes the notes" >&2
+        return 1
+    fi
+    total=$(git rev-list --no-merges --count "refs/tags/$1..HEAD") || return 1
+    subjects=$(git log --no-merges -n "$NOTES_MAX" --format='%s (%h)' "refs/tags/$1..HEAD") ||
+        return 1
+    [ -n "$subjects" ] || return 0
+    # GitHub renders the notes as Markdown and would read a subject's <word> as a tag, its
+    # *s and _s as emphasis and its @name as a mention: each punctuation mark Markdown
+    # acts on is escaped with a backslash, and @, which a backslash does not stop
+    # mentioning, is written as code. (The backticks are Markdown's, not the shell's.)
+    # shellcheck disable=SC2016
+    escaped=$(printf '%s\n' "$subjects" |
+        sed -e 's,[][\\`*_{}()#+.!|<>~&-],\\&,g' -e 's,@,`@`,g' -e 's,^,- ,') || return 1
+    printf '%s\n' "$escaped"
+    if [ "$total" -gt "$NOTES_MAX" ]; then
+        echo "- commits not listed: $((total - NOTES_MAX))"
+    fi
 }
 
 case ${1:-} in
