@@ -174,28 +174,49 @@ def session(
             m.logout()
 
 
-def folders(
+@dataclass(frozen=True)
+class FolderSurvey:
+    """What survey() found of an account's folders."""
+
+    # Every folder LIST shows that can be examined, named as a mail client
+    # shows it, in the server's order.
+    listed: list[str]
+    # Each of the account's configured folders the server would not EXAMINE,
+    # with the failure; a folder not in it opens, as sync opens it.
+    refused: dict[str, str]
+
+
+def survey(
     account: Account,
     password: str,
     timeout: float,
     *,
     connect: Callable[[Account, float], imaplib.IMAP4] | None = None,
-) -> list[str]:
-    """The names of the folders on `account`'s server that can be examined, as a mail client shows them.
+) -> FolderSurvey:
+    """Whether each of `account`'s folders opens, and which folders the server has, in one session.
 
-    Names come in the server's order, decoded from modified UTF-7, as the
-    names in the config are written. One session, one LIST. Raises
-    SourceError as session() does, and "IMAP" when the server refuses LIST
-    or the connection breaks. `connect` stands in for opening the connection
-    in tests.
+    Each configured folder is EXAMINEd as sync does, so whatever sync can
+    open passes, whether or not LIST shows it (shared folders, names whose
+    case the server ignores). Raises SourceError as session() does, and
+    "IMAP" when the server refuses LIST or the connection breaks. `connect`
+    stands in for opening the connection in tests.
     """
+    refused = {}
     with session(account, password, timeout, connect=connect) as m:
         try:
+            for f in account.folders:
+                try:
+                    _examine(m, f)
+                except imaplib.IMAP4.abort:
+                    raise
+                except (SourceError, imaplib.IMAP4.error) as e:
+                    refused[f.name] = str(e)
             typ, replies = m.list()
         except (OSError, imaplib.IMAP4.error) as e:
-            raise SourceError("IMAP", f"LIST at {account.host}: {e}") from e
+            raise SourceError("IMAP", f"reading {account.name}'s folders: {e}") from e
         require_ok(typ, replies, f"LIST at {account.host}")
-    return [name for line in replies if line is not None and (name := _listed(line)) is not None]
+    listed = [name for line in replies if line is not None and (name := _listed(line)) is not None]
+    return FolderSurvey(listed, refused)
 
 
 def _listed(line: bytes | tuple[bytes, bytes]) -> str | None:

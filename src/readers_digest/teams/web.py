@@ -93,9 +93,12 @@ def last_login(db: Path) -> datetime | None:
 
 
 def chromium_installed() -> bool:
-    """Whether the Chromium that browser() starts is installed (`playwright install chromium`); starts no browser.
+    """Whether Playwright's Chromium is installed, the full browser teams-login starts; starts no browser.
 
-    Raises PlaywrightError when Playwright's driver cannot start.
+    A headless browser() starts Chromium's headless shell instead, which
+    `playwright install chromium` installs with it but this does not look
+    for (TODO.md). Raises PlaywrightError, or OSError, when Playwright's
+    driver cannot start.
     """
     with sync_playwright() as p:
         return Path(p.chromium.executable_path).exists()

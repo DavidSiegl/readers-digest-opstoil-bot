@@ -307,6 +307,8 @@ class FakeWeb:
         return self.chromium
 
     def last_login(self, db):
+        if isinstance(self.login, Exception):
+            raise self.login
         return self.login
 
 
@@ -338,15 +340,20 @@ def test_check_fails_a_mistyped_folder_and_suggests_the_right_name(home):
     base = CONFIG.replace('name = "Tickets"', 'name = "Tikets"')
     code, lines = run_check(home, FakeServer({"Archive": {}}), base=base)
     assert code == 1
-    assert "FAIL work/Tikets: not on the server; did you mean Tickets?" in lines
+    assert "FAIL work/Tikets: IMAP: EXAMINE Tikets: NO folder not found; did you mean Tickets?" in lines
     assert "ok   work/INBOX" in lines
 
 
-def test_check_takes_inbox_in_any_case_and_says_nothing_close_when_nothing_is(home):
-    base = CONFIG.replace('name = "INBOX"', 'name = "inbox"').replace('name = "Tickets"', 'name = "Zzz"')
-    code, lines = run_check(home, FakeServer(), base=base)
-    assert "ok   work/inbox" in lines
-    assert "FAIL work/Zzz: not on the server" in lines
+def test_check_suggests_nothing_when_no_name_on_the_server_is_close(home):
+    code, lines = run_check(home, FakeServer(), base=CONFIG.replace('name = "Tickets"', 'name = "Zzz"'))
+    assert "FAIL work/Zzz: IMAP: EXAMINE Zzz: NO folder not found" in lines
+
+
+def test_check_fails_a_password_login_cannot_send_under_password_command(home):
+    code, lines = run_check(home, FakeServer(), base=CONFIG.replace('["printf", "secret"]', '["printf", "pässword"]'))
+    assert code == 1
+    assert lines[1:] == ["FAIL work: password_command: password: work: the password is not ASCII, which IMAP LOGIN"
+                         " cannot send"]
 
 
 def test_check_does_not_log_in_without_a_password(home):
@@ -377,6 +384,9 @@ def test_check_fails_a_review_command_not_on_path_without_running_it(home):
     (FakeWeb(chromium=False), "FAIL teams: Chromium: not installed: run `playwright install chromium`"),
     (FakeWeb(chromium=FakeWeb.PlaywrightError("driver gone")), "FAIL teams: Chromium: driver gone"),
     (FakeWeb(login=None), "FAIL teams: login: no Teams login yet: run readers-digest teams-login"),
+    # Playwright's node driver missing or not executable: subprocess raises OSError, not a PlaywrightError.
+    (FakeWeb(chromium=FileNotFoundError("no node")), "FAIL teams: Chromium: no node"),
+    (FakeWeb(login=PermissionError("profile unreadable")), "FAIL teams: login: profile unreadable"),
 ])
 def test_check_says_what_teams_lacks(home, monkeypatch, web, line):
     # None in sys.modules makes the import fail, as without the extra.

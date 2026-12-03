@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from difflib import get_close_matches
 from pathlib import Path
 
-from readers_digest import EXIT_FAILED, EXIT_OK, imap
+from readers_digest import EXIT_FAILED, EXIT_OK, failure_line, imap
 from readers_digest import config as config_
 from readers_digest.config import Account, ConfigError
 from readers_digest.imap import SourceError
@@ -32,10 +32,11 @@ def run(
 
     Checks: the config loads; per account, its password_command prints a
     password (never shown), LOGIN takes it (once, never retried), and each
-    configured folder is on the server, else the closest names there are
-    suggested; with Teams enabled, what teams.commands.check checks for the
-    state db at `db`; the program of [review] command is on PATH (it is not
-    run). Reads no mail and writes nothing. Each line goes to `out`.
+    configured folder opens (EXAMINE), else the closest names LIST shows are
+    suggested; with Teams enabled, the `teams` extra, Chromium, and that
+    teams-login has succeeded for the state db at `db`; the program of
+    [review] command is on PATH (it is not run). Reads no mail and writes
+    nothing. Each line goes to `out`.
     `which` stands in for shutil.which and `connect` for opening an IMAP
     connection (imap.session), in tests.
     """
@@ -57,7 +58,7 @@ def _lines(config_path: Path, db: Path, which: Callable[[str], str | None], conn
     for a in cfg.accounts:
         yield from _account(a, cfg.sync.timeout_s, connect)
     if cfg.teams.enabled:
-        yield from teams_cmds.check(db)
+        yield from _teams(db)
     if cfg.review.command is not None:
         program = cfg.review.command[0]
         yield f"review: {program}", None if which(program) else "not found on PATH"
@@ -65,30 +66,49 @@ def _lines(config_path: Path, db: Path, which: Callable[[str], str | None], conn
 
 def _account(a: Account, timeout: float, connect: Callable | None) -> Iterator[Line]:
     """The checks of one account: its password, its LOGIN, and each of its folders; IMAP waits `timeout` seconds."""
+    password_line, login_line = f"{a.name}: password_command", f"{a.name}: LOGIN as {a.user} at {a.host}"
     try:
         password = imap.read_password(a.password_command)
+        found = imap.survey(a, password, timeout, connect=connect)
     except SourceError as e:
-        yield f"{a.name}: password_command", str(e)
-        return
-    yield f"{a.name}: password_command", None
-    login = f"{a.name}: LOGIN as {a.user} at {a.host}"
-    try:
-        on_server = imap.folders(a, password, timeout, connect=connect)
-    except SourceError as e:
-        yield login, str(e)
-        return
-    yield login, None
-    # INBOX is the one name IMAP matches whatever its case (RFC 3501, 5.1).
-    known = {_folder_key(n) for n in on_server}
-    for f in a.folders:
-        if _folder_key(f.name) in known:
-            yield f"{a.name}/{f.name}", None
+        # A password LOGIN cannot send fails there too, not only one the command cannot print.
+        if e.component == "password":
+            yield password_line, str(e)
         else:
-            close = get_close_matches(f.name, on_server, n=3, cutoff=0.6)
-            why = "not on the server" + (f"; did you mean {', '.join(close)}?" if close else "")
-            yield f"{a.name}/{f.name}", why
+            yield from [(password_line, None), (login_line, str(e))]
+        return
+    yield from [(password_line, None), (login_line, None)]
+    for f in a.folders:
+        why = found.refused.get(f.name)
+        if why is not None:
+            close = get_close_matches(f.name, found.listed, n=3, cutoff=0.6)
+            why += f"; did you mean {', '.join(close)}?" if close else ""
+        yield f"{a.name}/{f.name}", why
 
 
-def _folder_key(name: str) -> str:
-    """`name` as the server tells folders apart: INBOX in any case is INBOX."""
-    return "INBOX" if name.upper() == "INBOX" else name
+def _teams(db: Path) -> Iterator[Line]:
+    """The Teams checks for the state db at `db`: the `teams` extra, Chromium, and teams-login. Starts no browser."""
+    try:
+        from readers_digest.teams import web
+    except ImportError:
+        yield "teams: Playwright", teams_cmds.NO_EXTRA
+        return
+    yield "teams: Playwright", None
+    try:
+        installed = web.chromium_installed()
+    except (web.PlaywrightError, OSError) as e:
+        yield "teams: Chromium", failure_line(e)
+        return
+    if not installed:
+        yield "teams: Chromium", "not installed: run `playwright install chromium`"
+        return
+    yield "teams: Chromium", None
+    try:
+        login = web.last_login(db)
+    except OSError as e:  # the profile cannot be read
+        yield "teams: login", failure_line(e)
+        return
+    if login is None:
+        yield "teams: login", "no Teams login yet: run readers-digest teams-login"
+    else:
+        yield f"teams: login, last on {login.astimezone():%Y-%m-%d %H:%M}", None

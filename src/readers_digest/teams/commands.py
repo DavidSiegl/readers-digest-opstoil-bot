@@ -1,4 +1,4 @@
-"""The commands that drive the Teams web client: sync's Teams part, teams-login and teams-probe; check's Teams part.
+"""The commands that drive the Teams web client: sync's Teams part, teams-login and teams-probe.
 
 web, which imports Playwright, is imported only when one of them runs, so
 every other command starts without it and works without the `teams` extra.
@@ -12,7 +12,8 @@ from readers_digest import EXIT_FAILED, EXIT_OK, failure_line
 from readers_digest.config import TeamsSettings
 from readers_digest.store import Source, Store
 
-_NO_EXTRA = "Playwright is not installed: install the `teams` extra, then run `playwright install chromium`"
+# Why a Teams command cannot run without the `teams` extra; check says it too.
+NO_EXTRA = "Playwright is not installed: install the `teams` extra, then run `playwright install chromium`"
 
 
 def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
@@ -32,7 +33,7 @@ def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
     try:
         from readers_digest.teams import web
     except ImportError:
-        return failed(_NO_EXTRA)
+        return failed(NO_EXTRA)
     if web.last_login(db) is None:
         return failed("no Teams login yet: run readers-digest teams-login")
     try:
@@ -48,31 +49,6 @@ def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
     return EXIT_OK
 
 
-def check(db: Path) -> list[tuple[str, str | None]]:
-    """check's Teams lines for the state db at `db`: (what was checked, why it failed or None if it passed).
-
-    Checks that the `teams` extra is installed, that Chromium is, and that
-    teams-login has succeeded; a check is not run when one before it failed.
-    Starts no browser.
-    """
-    try:
-        from readers_digest.teams import web
-    except ImportError:
-        return [("teams: Playwright", _NO_EXTRA)]
-    out: list[tuple[str, str | None]] = [("teams: Playwright", None)]
-    try:
-        installed = web.chromium_installed()
-    except web.PlaywrightError as e:
-        return [*out, ("teams: Chromium", failure_line(e))]
-    if not installed:
-        return [*out, ("teams: Chromium", "not installed: run `playwright install chromium`")]
-    out.append(("teams: Chromium", None))
-    login = web.last_login(db)
-    if login is None:
-        return [*out, ("teams: login", "no Teams login yet: run readers-digest teams-login")]
-    return [*out, (f"teams: login, last on {login.astimezone():%Y-%m-%d %H:%M}", None)]
-
-
 def profile_command(command: str, db: Path, settings: TeamsSettings) -> int:
     """Run teams-login or teams-probe on the Teams profile next to `db`; returns an exit status.
 
@@ -81,7 +57,7 @@ def profile_command(command: str, db: Path, settings: TeamsSettings) -> int:
     try:
         from readers_digest.teams import web
     except ImportError:
-        print(f"readers-digest: {command}: {_NO_EXTRA}", file=sys.stderr)
+        print(f"readers-digest: {command}: {NO_EXTRA}", file=sys.stderr)
         return EXIT_FAILED
     try:
         if command == "teams-login":

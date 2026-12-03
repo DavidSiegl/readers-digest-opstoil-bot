@@ -212,10 +212,10 @@ def run(server, cfg, cursors=None, password=PASSWORD, flags_since=TODAY, **sync)
         assert_read_only(server)
 
 
-def list_folders(server, cfg, password=PASSWORD):
-    """imap.folders of CONFIG's account on `server`, checked afterwards as `run` checks fetch."""
+def survey(server, cfg, password=PASSWORD):
+    """imap.survey of CONFIG's account on `server`, checked afterwards as `run` checks fetch."""
     try:
-        return imap.folders(cfg.accounts[0], password, 5, connect=lambda a, t: FakeIMAP(server))
+        return imap.survey(cfg.accounts[0], password, 5, connect=lambda a, t: FakeIMAP(server))
     finally:
         assert_read_only(server)
 
@@ -523,16 +523,33 @@ def test_modified_utf7_names_decode_back():
     assert imap.unquote_utf7("&Zm9v!-") == "&Zm9v!-"  # not a shift: left as it is
 
 
-# --- folders (LIST) ---------------------------------------------------------
+# --- survey (EXAMINE and LIST) -----------------------------------------------
 
 
-def test_folders_lists_the_servers_folders_in_one_session(cfg):
+def test_survey_examines_each_folder_and_lists_the_servers_in_one_session(cfg):
     server = FakeServer({"Archive/2026": {}})
-    assert list_folders(server, cfg) == ["Tickets", "INBOX", "Archive/2026"]
-    assert [verb(c) for c in server.commands if verb(c) != "CAPABILITY"] == ["LOGIN", "LIST", "LOGOUT"]
+    found = survey(server, cfg)
+    assert found == imap.FolderSurvey(["Tickets", "INBOX", "Archive/2026"], {})
+    assert [c for c in server.commands if verb(c) != "CAPABILITY"] == [
+        f"LOGIN {USER}", 'EXAMINE "Tickets"', 'EXAMINE "INBOX"', "LIST \"\" *", "LOGOUT"]
 
 
-def test_folders_reads_quoted_atom_and_literal_names_and_drops_those_that_cannot_be_examined(cfg):
+def test_survey_says_which_folders_the_server_refuses_and_still_examines_the_rest(cfg):
+    server = FakeServer()
+    del server.mailboxes["Tickets"]
+    found = survey(server, cfg)
+    assert found.refused == {"Tickets": "IMAP: EXAMINE Tickets: NO folder not found"}
+    assert found.listed == ["INBOX"]
+    assert 'EXAMINE "INBOX"' in server.commands
+
+
+def test_survey_passes_a_folder_that_opens_though_list_does_not_show_it(cfg):
+    """Shared folders, and names whose case the server ignores, open without being listed as written."""
+    found = survey(FakeServer(listed=['LIST () "/" "INBOX"']), cfg)
+    assert found.refused == {}
+
+
+def test_survey_reads_quoted_atom_and_literal_names_and_drops_those_that_cannot_be_examined(cfg):
     server = FakeServer(listed=[
         'LIST (\\HasChildren) "/" INBOX',
         'LIST (\\Noselect \\HasChildren) "/" "[Gmail]"',
@@ -541,32 +558,33 @@ def test_folders_reads_quoted_atom_and_literal_names_and_drops_those_that_cannot
         'LIST (\\Sent) "." "&AMk-l&AOk-ments envoy&AOk-s"',
         b'* LIST () "/" {9}\r\nTick ets!\r\n',
     ])
-    assert list_folders(server, cfg) == ["INBOX", 'Say "hi" \\ bye', "Éléments envoyés", "Tick ets!"]
+    assert survey(server, cfg).listed == ["INBOX", 'Say "hi" \\ bye', "Éléments envoyés", "Tick ets!"]
 
 
-def test_folders_raises_when_the_server_refuses_list(cfg):
+def test_survey_raises_when_the_server_refuses_list(cfg):
     server = FakeServer()
     server._list = lambda cmd: ["NO LIST not allowed"]
     with pytest.raises(SourceError, match="IMAP: LIST at imap.example.com: NO"):
-        list_folders(server, cfg)
+        survey(server, cfg)
 
 
-def test_folders_raises_when_the_connection_breaks_during_list(cfg):
+@pytest.mark.parametrize("command", ["_examine", "_list"])
+def test_survey_raises_when_the_connection_breaks(cfg, command):
     def broken(cmd):
         raise OSError("connection reset")
 
     server = FakeServer()
-    server._list = broken
-    with pytest.raises(SourceError, match="IMAP: LIST at imap.example.com: .*connection reset"):
-        list_folders(server, cfg)
+    setattr(server, command, broken)
+    with pytest.raises(SourceError, match="IMAP: reading work's folders: .*connection reset"):
+        survey(server, cfg)
 
 
-def test_folders_raises_a_rejected_login_without_listing(cfg):
+def test_survey_raises_a_rejected_login_without_examining_or_listing(cfg):
     server = FakeServer()
     with pytest.raises(SourceError) as e:
-        list_folders(server, cfg, password="wrong")
+        survey(server, cfg, password="wrong")
     assert e.value.login_rejected
-    assert "LIST" not in [verb(c) for c in server.commands]
+    assert {verb(c) for c in server.commands} <= {"CAPABILITY", "LOGIN", "LOGOUT"}
 
 
 def test_a_non_ascii_folder_is_examined_by_its_encoded_name(cfg):

@@ -92,3 +92,15 @@ Features a fuller version could have; none is started.
   its ticket's history twice (review 09). Both forms break RFC 5322 and
   are rare. Closed by comparing thread ids without brackets, and by
   rewriting the stored ids of such mail in a schema upgrade.
+- **`check` does not look for Chromium's headless shell.** Playwright
+  starts `chromium-headless-shell` for sync's headless runs and the full
+  Chromium for `teams-login`; `web.chromium_installed` finds only the
+  latter, since Playwright names no path for the shell. `playwright install
+  chromium` installs both, so only an install with `--only-shell` or
+  `--no-shell` is misjudged (review 11). Closed by asking the driver for the
+  shell's path once Playwright exposes it.
+- **An unreadable Teams profile stops sync with a traceback.**
+  `teams/commands.sync` calls `web.last_login` outside its `try`, and
+  `last_login` handles only a missing login mark, so a profile it may not
+  `stat` raises PermissionError past the Teams failure banner. `check`
+  reports it (review 11). Closed by moving that call into the `try`.
