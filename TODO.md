@@ -20,6 +20,47 @@ Features a fuller version could have; none is started.
 
 ## Open issues
 
+- **An agent's pull request can reach the trusted node.** Auto-merge
+  merges a pull request whatever files it changes, and the
+  readers-digest-opstoil-bot-pypi job runs its Jenkinsfile's steps and
+  `packaging/pypi/publish.sh` from main on the trusted node, the Homelab
+  deploy agents, with the token, so a pull request that edits either runs
+  there once it merges: with this job's token, and with whatever the
+  node's other jobs hold or will run, hyprmuse's PyPI token and AUR key
+  and the deploy's included (review 28 F4, S1; hyprmuse records the same;
+  Homelab's README "Untrusted builds" names this job's exception). Closed
+  by auto-merge holding pull requests that change `packaging/pypi/`, or by
+  the job reading its scripts from a ref only a human can move.
+- **Every build of the multibranch job can read the PyPI token.** The
+  credential `pypi-readers-digest-opstoil-bot` sits in the
+  Readers-Digest-Opstoil-Bot folder's store, beside the multibranch job, and
+  Jenkins lets every job below a folder bind its credentials. So a branch an
+  agent pushes, before any review, can bind it with `withCredentials` and
+  upload any code it likes as readers-digest-opstoil-bot, under a version no
+  release or main commit carries, or send the token out from agentbox0,
+  whose firewall shuts out the LAN, not the internet. That bypasses the rest
+  of the PyPI job: the offline build, the tag checked on main, only
+  publish.sh holding the token. Scoping the token to the project does not
+  end it; until then it also writes to hyprmuse's PyPI project. Accepted by
+  the user on 2026-12-04 to keep the folder layout (review 28 S4). Closed by moving the PyPI job and its token
+  into a folder the multibranch job is not under.
+- **The agents' GitHub token can create releases.** The PyPI job uploads
+  the release `releases/latest` names, built from its tag after checking
+  the tag is on main, so through that job an agent can choose which commit
+  of main is uploaded but not put other code on the index (it can through
+  the entry above). The wheel and
+  `readers-digest.pyz` that README's Install downloads from a release are
+  not checked at all: an agent could replace them (review 28 F4). Closed
+  by giving the Release stage a token agents never hold.
+- **`packaging/pypi/publish.sh` has no committed test.** It was run by
+  hand on 2026-12-04: `prepare` against GitHub's v0.24.0 with
+  test.pypi.org (nothing listed) and a local index listing both files, the
+  Jenkinsfile's container build of its output, and `upload` against a
+  local index listing both files or the wheel alone or a symlink in place
+  of a file, with an upload URL that refuses connections; nothing has been
+  uploaded, and nothing in `scripts/gate` runs it (review 28 F4). Closed
+  by a test that drives it against stand-ins for GitHub's
+  `releases/latest` redirect, the origin remote and a local index.
 - **A reply goes to whoever wrote last, not to Reply-To.** The window's
   reply button addresses the From of the thread's latest mail, since
   sync keeps no Reply-To header and does not know the reader's own
