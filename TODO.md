@@ -27,14 +27,14 @@ Features a fuller version could have; none is started.
   with the token once it merges (review 28 F4; hyprmuse records the same).
   Closed by auto-merge holding pull requests that change `packaging/pypi/`,
   or by the job reading its scripts from a ref only a human can move.
-- **The PyPI build can still reach the upload's token.** `packaging/pypi/publish.sh
-  build` runs the unpinned build backend in a step without the token, but
-  as the same user on the same node as the `upload` step after it. So the
-  backend can change what that step runs, such as `publish.sh` in the
-  workspace or a `uv` the user may write, or leave a process that reads
-  its environment through /proc (review 28 F1, F6). Closed by building in
-  a container or on a node of its own, or by pinning the build backend by
-  hash.
+- **The PyPI build uploads what its unpinned backend makes.** The
+  readers-digest-opstoil-bot-pypi job builds on lint0, in a container
+  without credentials, so the build backend no longer reaches the token or
+  the deploy agents. But uv fetches hatchling and its dependencies
+  unpinned, and the upload step sends what they built after checking only
+  the file names: a hostile release of one of them would put its code in
+  the package on the index (review 28 F1, F6, S1). Closed by pinning the
+  build backend by hash, or by comparing the build with one made elsewhere.
 - **The agents' GitHub token can create releases.** The PyPI job uploads
   the release `releases/latest` names, built from its tag after checking
   the tag is on main, so an agent can choose which commit of main is
@@ -43,11 +43,14 @@ Features a fuller version could have; none is started.
   not checked at all: an agent could replace them (review 28 F4). Closed
   by giving the Release stage a token agents never hold.
 - **`packaging/pypi/publish.sh` has no committed test.** It was run by
-  hand on 2026-12-04 against GitHub's v0.24.0 and test.pypi.org (nothing
-  listed) and a local index listing the wheel or both files; its upload
-  was not run, and nothing in `scripts/gate` runs it (review 28 F4).
-  Closed by a test that drives it against stand-ins for GitHub's
-  `releases/latest` redirect, the origin remote and a local index.
+  hand on 2026-12-04: `prepare` against GitHub's v0.24.0 with
+  test.pypi.org (nothing listed) and a local index listing both files,
+  the Jenkinsfile's container build of its output, and `upload` against a
+  local index listing both files or the wheel alone, with an upload URL
+  that refuses connections; nothing has been uploaded, and nothing in
+  `scripts/gate` runs it (review 28 F4). Closed by a test that drives it
+  against stand-ins for GitHub's `releases/latest` redirect, the origin
+  remote and a local index.
 - **A reply goes to whoever wrote last, not to Reply-To.** The window's
   reply button addresses the From of the thread's latest mail, since
   sync keeps no Reply-To header and does not know the reader's own

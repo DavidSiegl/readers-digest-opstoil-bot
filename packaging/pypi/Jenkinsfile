@@ -1,21 +1,24 @@
 // The readers-digest-opstoil-bot-pypi job: builds the latest GitHub release's tag and uploads
 // what the package index lacks of its sdist and wheel, with packaging/pypi/publish.sh. A build
-// that finds the index current uploads nothing.
+// that finds the index current builds and uploads nothing.
 //
 // It holds the index's token, so it is a Pipeline job of its own, not part of the multibranch
 // job, whose pull-request builds run their own Jenkinsfiles on the untrusted agent before
-// review. It needs:
+// review. Its stages split as Homelab's MegaLinter does (Homelab README "Untrusted builds"):
+// the deploy agents, which hold the token, run only this repository's publish.sh from main;
+// the build, which runs the release's build backend and whatever it fetches, runs on lint0 in
+// a throwaway container, with no credential and away from jenkins_home. It needs:
 //   - "Pipeline script from SCM" on this repository, branch main only, script path
 //     packaging/pypi/Jenkinsfile, so no pull-request build sees the token. What reaches main
 //     does, an agent's pull request that auto-merged included (TODO.md);
 //   - in its folder's credential store, a "Secret text" credential with ID
-//     pypi-readers-digest-opstoil-bot, an API token of the index the environment below names
-//     (account-wide for the first upload, then scoped to the project);
-//   - a node labelled trusted that no agent-written build can reach (Job Restrictions), with
-//     bash, curl, git, tar and uv;
+//     pypi-readers-digest-opstoil-bot, an API token of the index the environment below names,
+//     scoped to the project once its first upload has created it;
+//   - nodes labelled trusted (with bash, curl, git and uv) and megalinter (with rootless
+//     Docker), whose Job Restrictions admit this job and no agent-written build;
 //   - one "Build Now", since Jenkins registers the triggers below only once the job has run.
 pipeline {
-    agent { label 'trusted' }
+    agent none
 
     triggers {
         // After each successful build of main (the multibranch job's full name for it), which is
@@ -35,27 +38,94 @@ pipeline {
 
     options {
         buildDiscarder(logRotator(numToKeepStr: '30'))
-        timeout(time: 15, unit: 'MINUTES')
+        timeout(time: 30, unit: 'MINUTES')
         disableConcurrentBuilds()
     }
 
     stages {
-        stage('Publish') {
+        stage('Prepare') {
+            agent { label 'trusted' }
             steps {
-                // Two steps, so the build backend and its dependencies, which build runs, never
-                // run under a process that holds the token (publish.sh's header). Run as the same
-                // user, they can still change what the upload step runs (TODO.md).
-                sh 'packaging/pypi/publish.sh build dist/pypi'
-                withCredentials([string(credentialsId: 'pypi-readers-digest-opstoil-bot', variable: 'UV_PUBLISH_TOKEN')]) {
-                    sh 'packaging/pypi/publish.sh upload dist/pypi'
+                sh 'packaging/pypi/publish.sh prepare pypi-source'
+                script {
+                    // No version file: the index has the release, and nothing below runs.
+                    if (fileExists('pypi-source/version')) {
+                        env.PYPI_VERSION = readFile('pypi-source/version').trim()
+                        dir('pypi-source') {
+                            stash name: 'pypi-source', includes: 'source.tar'
+                        }
+                    }
+                }
+            }
+            post {
+                always {
+                    cleanWs()
                 }
             }
         }
-    }
 
-    post {
-        always {
-            cleanWs()
+        stage('Build') {
+            agent { label 'megalinter' }
+            when {
+                beforeAgent true
+                expression { env.PYPI_VERSION }
+            }
+            options {
+                // The tree comes from Prepare's stash: lint0 never clones.
+                skipDefaultCheckout()
+            }
+            environment {
+                // uv and Python 3.12 (.python-version), pinned by digest, so the image is not
+                // what a moved tag names. A bump changes the digest along with the tag.
+                UV_IMAGE = 'ghcr.io/astral-sh/uv:0.12.21-python3.12-trixie-slim@sha256:5ae92e4d35b8d586d50ddf4aba6ecdd9f744237284d31c86bf45077e4e17e4bd'
+            }
+            steps {
+                deleteDir()
+                unstash 'pypi-source'
+                // The source read-only; uv fetches the build backend from PyPI, so the container
+                // keeps the network. Root in lint's rootless Docker is lint, so the files in
+                // dist are lint's to stash and delete.
+                sh '''
+                    mkdir src dist
+                    tar -xf source.tar -C src
+                    rm source.tar
+                    docker run --rm --memory 1g --memory-swap 1g \
+                        -e UV_PYTHON_DOWNLOADS=never \
+                        -v "$PWD/src:/src:ro" -v "$PWD/dist:/dist" \
+                        "$UV_IMAGE" uv build --quiet --out-dir /dist /src
+                '''
+                dir('dist') {
+                    stash name: 'pypi-dist', includes: '*'
+                }
+            }
+            post {
+                always {
+                    deleteDir()
+                }
+            }
+        }
+
+        stage('Upload') {
+            agent { label 'trusted' }
+            when {
+                beforeAgent true
+                expression { env.PYPI_VERSION }
+            }
+            steps {
+                // Only publish.sh, from main, runs with the token, and uploads only the two
+                // files its release names, whatever else the build left.
+                dir('pypi-dist') {
+                    unstash 'pypi-dist'
+                }
+                withCredentials([string(credentialsId: 'pypi-readers-digest-opstoil-bot', variable: 'UV_PUBLISH_TOKEN')]) {
+                    sh 'packaging/pypi/publish.sh upload "$PYPI_VERSION" pypi-dist'
+                }
+            }
+            post {
+                always {
+                    cleanWs()
+                }
+            }
         }
     }
 }
