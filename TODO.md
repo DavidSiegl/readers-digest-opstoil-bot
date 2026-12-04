@@ -31,6 +31,16 @@ Features a fuller version could have; none is started.
   Homelab's README "Untrusted builds" names this job's exception). Closed
   by auto-merge holding pull requests that change `packaging/pypi/`, or by
   the job reading its scripts from a ref only a human can move.
+- **Every build of the multibranch job can read the PyPI token.** The
+  credential `pypi-readers-digest-opstoil-bot` sits in the
+  Readers-Digest-Opstoil-Bot folder's store, beside the multibranch job, and
+  Jenkins lets every job below a folder bind its credentials. So a branch an
+  agent pushes, before any review, can bind it with `withCredentials` and
+  send it out from agentbox0, whose firewall shuts out the LAN, not the
+  internet. Until the first upload the token is account-wide, so it writes
+  to hyprmuse's PyPI project too. Accepted by the user on 2026-12-04 to keep
+  the folder layout (review 28). Closed by moving the PyPI job and its token
+  into a folder the multibranch job is not under.
 - **The agents' GitHub token can create releases.** The PyPI job uploads
   the release `releases/latest` names, built from its tag after checking
   the tag is on main, so an agent can choose which commit of main is
