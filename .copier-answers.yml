@@ -2,8 +2,12 @@
 _commit: v0.3.1
 _src_path: gh:DavidSiegl/agent-estate
 automerge: true
-ci: github-actions
+ci: jenkins
 gate: python
+jenkins_agent_label: untrusted
+jenkins_notify_email: ''
+jenkins_release_credential: GitHub-Agents
+jenkins_status_login: davidsiegl-jenkins[bot]
 python_package: readers_digest
 release: true
 repo: DavidSiegl/readers-digest-opstoil-bot

@@ -8,7 +8,6 @@
 <p align="center">
   <a href="https://github.com/DavidSiegl/readers-digest-opstoil-bot/releases/latest"><img src="https://img.shields.io/github/v/release/DavidSiegl/readers-digest-opstoil-bot" alt="Latest release"></a>
   <a href="https://github.com/DavidSiegl/readers-digest-opstoil-bot/releases"><img src="https://img.shields.io/github/downloads/DavidSiegl/readers-digest-opstoil-bot/total?label=asset%20downloads" alt="Downloads of all release assets"></a>
-  <a href="https://github.com/DavidSiegl/readers-digest-opstoil-bot/actions/workflows/gate.yml"><img src="https://img.shields.io/github/actions/workflow/status/DavidSiegl/readers-digest-opstoil-bot/gate.yml?branch=main&label=Gate" alt="Gate"></a>
   <a href="#review"><img src="https://img.shields.io/badge/LLM%20review-any%20model%2C%20local%20or%20hosted-informational" alt="LLM review: any model, local or hosted"></a>
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/built%20with-Python%203.12%2B-3776AB?logo=python&logoColor=white" alt="Built with Python 3.12 or later"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/DavidSiegl/readers-digest-opstoil-bot" alt="License"></a>
@@ -400,8 +399,9 @@ path to `readers-digest` in the entry's `Exec=`.
 ## Releasing
 
 Each merge into `main` that raises the version in `pyproject.toml` is released by CI
-(gate.yml), with the sdist, the wheel and `readers-digest.pyz` that `scripts/package`
-builds. [docs/agents/README.md](docs/agents/README.md) says when and how to raise it.
+(the Jenkinsfile's Release stage), with the sdist, the wheel and `readers-digest.pyz`
+that `scripts/package` builds. [docs/agents/README.md](docs/agents/README.md) says when
+and how to raise it.
 One job builds the packages and then publishes them with a token that may write to the
 repo, so a build dependency could reach that token; agent-estate's
 [ADR 0002](https://github.com/DavidSiegl/agent-estate/blob/main/docs/adr/0002-release-token-on-the-untrusted-agent.md)

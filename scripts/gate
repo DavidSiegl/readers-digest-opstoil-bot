@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run octoflow-gate, the quality gate, on this working tree: the tests with coverage (none
 # for a change to docs alone, below), then the gate, which judges the change since BASE and
-# writes quality.md and quality.json at the repo root, and pytest's JUnit report there,
-# test-results.xml, which gate.yml adds to the job summary.
+# writes quality.md and quality.json at the repo root, and pytest's JUnit report there, test-results.xml,
+# which the Jenkinsfile shows as the build's test results.
 #
 #   scripts/gate [BASE]     BASE is any git revision; default the branch main, read as
 #                           refs/heads/main so a tag main cannot stand in (gitrevisions(7)).
