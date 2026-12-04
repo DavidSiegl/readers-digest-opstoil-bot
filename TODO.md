@@ -36,15 +36,19 @@ Features a fuller version could have; none is started.
   Readers-Digest-Opstoil-Bot folder's store, beside the multibranch job, and
   Jenkins lets every job below a folder bind its credentials. So a branch an
   agent pushes, before any review, can bind it with `withCredentials` and
-  send it out from agentbox0, whose firewall shuts out the LAN, not the
-  internet. Until the first upload the token is account-wide, so it writes
-  to hyprmuse's PyPI project too. Accepted by the user on 2026-12-04 to keep
-  the folder layout (review 28). Closed by moving the PyPI job and its token
+  upload any code it likes as readers-digest-opstoil-bot, under a version no
+  release or main commit carries, or send the token out from agentbox0,
+  whose firewall shuts out the LAN, not the internet. That bypasses the rest
+  of the PyPI job: the offline build, the tag checked on main, only
+  publish.sh holding the token. Scoping the token to the project does not
+  end it; until then it also writes to hyprmuse's PyPI project. Accepted by
+  the user on 2026-12-04 to keep the folder layout (review 28 S4). Closed by moving the PyPI job and its token
   into a folder the multibranch job is not under.
 - **The agents' GitHub token can create releases.** The PyPI job uploads
   the release `releases/latest` names, built from its tag after checking
-  the tag is on main, so an agent can choose which commit of main is
-  uploaded but not put other code on the index. The wheel and
+  the tag is on main, so through that job an agent can choose which commit
+  of main is uploaded but not put other code on the index (it can through
+  the entry above). The wheel and
   `readers-digest.pyz` that README's Install downloads from a release are
   not checked at all: an agent could replace them (review 28 F4). Closed
   by giving the Release stage a token agents never hold.

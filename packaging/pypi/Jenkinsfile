@@ -119,8 +119,9 @@ pipeline {
                 expression { env.PYPI_VERSION }
             }
             steps {
-                // Only publish.sh, from main, runs with the token, and uploads only the two
-                // files its release names, whatever else the build left.
+                // In this job only publish.sh, from main, runs with the token (the multibranch
+                // job can bind it too, TODO.md), and uploads only the two files its release
+                // names, whatever else the build left.
                 dir('pypi-dist') {
                     unstash 'pypi-dist'
                 }
