@@ -40,10 +40,11 @@ Features a fuller version could have; none is started.
   release or main commit carries, or send the token out from agentbox0,
   whose firewall shuts out the LAN, not the internet. That bypasses the rest
   of the PyPI job: the offline build, the tag checked on main, only
-  publish.sh holding the token. Scoping the token to the project does not
-  end it; until then it also writes to hyprmuse's PyPI project. Accepted by
-  the user on 2026-12-04 to keep the folder layout (review 28 S4). Closed by moving the PyPI job and its token
-  into a folder the multibranch job is not under.
+  publish.sh holding the token. The token is scoped to this project since
+  its first upload, so it no longer reaches the account's other projects.
+  Accepted by the user on 2026-12-04 to keep the folder layout (review 28
+  S4). Closed by moving the PyPI job and its token into a folder the
+  multibranch job is not under.
 - **The agents' GitHub token can create releases.** The PyPI job uploads
   the release `releases/latest` names, built from its tag after checking
   the tag is on main, so through that job an agent can choose which commit
@@ -57,8 +58,9 @@ Features a fuller version could have; none is started.
   test.pypi.org (nothing listed) and a local index listing both files, the
   Jenkinsfile's container build of its output, and `upload` against a
   local index listing both files or the wheel alone or a symlink in place
-  of a file, with an upload URL that refuses connections; nothing has been
-  uploaded, and nothing in `scripts/gate` runs it (review 28 F4). Closed
+  of a file, with an upload URL that refuses connections; then for real,
+  uploading v0.25.0 to pypi.org from Jenkins. Nothing in `scripts/gate`
+  runs it (review 28 F4). Closed
   by a test that drives it against stand-ins for GitHub's
   `releases/latest` redirect, the origin remote and a local index.
 - **A reply goes to whoever wrote last, not to Reply-To.** The window's
