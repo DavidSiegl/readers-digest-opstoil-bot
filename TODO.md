@@ -22,23 +22,15 @@ Features a fuller version could have; none is started.
 
 - **An agent's pull request can reach the trusted node.** Auto-merge
   merges a pull request whatever files it changes, and the
-  readers-digest-opstoil-bot-pypi job runs `packaging/pypi/publish.sh`
-  from main on the trusted node, the Homelab deploy agents, with the
-  token, so a pull request that edits it runs there once it merges: with
-  this job's token, and with whatever the node's other jobs hold or will
-  run, hyprmuse's PyPI token and AUR key and the deploy's included (review
-  28 F4, S1; hyprmuse records the same; Homelab's README "Untrusted
-  builds" names this job's exception). Closed by auto-merge holding pull
-  requests that change `packaging/pypi/`, or by the job reading its
-  scripts from a ref only a human can move.
-- **The PyPI build uploads what its unpinned backend makes.** The
-  readers-digest-opstoil-bot-pypi job builds on lint0, in a container
-  without credentials, so the build backend no longer reaches the token or
-  the deploy agents. But uv fetches hatchling and its dependencies
-  unpinned, and the upload step sends what they built after checking only
-  the file names: a hostile release of one of them would put its code in
-  the package on the index (review 28 F1, F6, S1). Closed by pinning the
-  build backend by hash, or by comparing the build with one made elsewhere.
+  readers-digest-opstoil-bot-pypi job runs its Jenkinsfile's steps and
+  `packaging/pypi/publish.sh` from main on the trusted node, the Homelab
+  deploy agents, with the token, so a pull request that edits either runs
+  there once it merges: with this job's token, and with whatever the
+  node's other jobs hold or will run, hyprmuse's PyPI token and AUR key
+  and the deploy's included (review 28 F4, S1; hyprmuse records the same;
+  Homelab's README "Untrusted builds" names this job's exception). Closed
+  by auto-merge holding pull requests that change `packaging/pypi/`, or by
+  the job reading its scripts from a ref only a human can move.
 - **The agents' GitHub token can create releases.** The PyPI job uploads
   the release `releases/latest` names, built from its tag after checking
   the tag is on main, so an agent can choose which commit of main is
@@ -48,13 +40,13 @@ Features a fuller version could have; none is started.
   by giving the Release stage a token agents never hold.
 - **`packaging/pypi/publish.sh` has no committed test.** It was run by
   hand on 2026-12-04: `prepare` against GitHub's v0.24.0 with
-  test.pypi.org (nothing listed) and a local index listing both files,
-  the Jenkinsfile's container build of its output, and `upload` against a
-  local index listing both files or the wheel alone, with an upload URL
-  that refuses connections; nothing has been uploaded, and nothing in
-  `scripts/gate` runs it (review 28 F4). Closed by a test that drives it
-  against stand-ins for GitHub's `releases/latest` redirect, the origin
-  remote and a local index.
+  test.pypi.org (nothing listed) and a local index listing both files, the
+  Jenkinsfile's container build of its output, and `upload` against a
+  local index listing both files or the wheel alone or a symlink in place
+  of a file, with an upload URL that refuses connections; nothing has been
+  uploaded, and nothing in `scripts/gate` runs it (review 28 F4). Closed
+  by a test that drives it against stand-ins for GitHub's
+  `releases/latest` redirect, the origin remote and a local index.
 - **A reply goes to whoever wrote last, not to Reply-To.** The window's
   reply button addresses the From of the thread's latest mail, since
   sync keeps no Reply-To header and does not know the reader's own

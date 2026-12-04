@@ -6,21 +6,26 @@
 #   packaging/pypi/publish.sh prepare OUT
 #   UV_PUBLISH_TOKEN=pypi-… packaging/pypi/publish.sh upload VERSION DIST
 #
-# Between the two, something else builds the source with uv build: packaging/pypi/Jenkinsfile
-# does that on another node in a container, since the build runs the build backend and its
-# dependencies, fetched unpinned, and must not run where the token or this script's next run
-# can be reached.
+# Between the two, something else builds the source with uv build, its build dependencies held
+# to build-constraints.txt: packaging/pypi/Jenkinsfile does that on another node in a container
+# without network, since the build runs the backend and whatever build hooks the release's
+# pyproject.toml names, which must not reach the token, the trusted node or the LAN.
 #
 # prepare: takes the tag v<version> that the latest release names and, unless the index already
 # lists both its files, requires the tag's commit to be on origin/main (so a release made at a
 # commit that never reached main is never published) and writes into OUT, an absent or empty
-# directory, source.tar (git archive of that commit) and version (<version> and a newline).
+# directory, source.tar (git archive of that commit), version (<version> and a newline) and a
+# copy of build-constraints.txt from beside this script, so the pins come from main, not from
+# the tag. They are hatchling and its dependencies with their hashes, regenerated with
+#   echo hatchling | uv pip compile --generate-hashes --python-version 3.12 --no-header - \
+#       -o packaging/pypi/build-constraints.txt
 # OUT ends up empty when the index has the release. Nothing a release carries is used: whoever
 # can create a release can attach files to it. Run from a clone of the repository.
 #
 # upload: DIST must hold readers_digest_opstoil_bot-VERSION.tar.gz and
-# readers_digest_opstoil_bot-VERSION-py3-none-any.whl (so the commit's pyproject.toml had the
-# tag's version); uv publish uploads those of them the index does not list, and nothing else in
+# readers_digest_opstoil_bot-VERSION-py3-none-any.whl as regular files, not symlinks, which the
+# build could point at any file on this node; the names show the commit's pyproject.toml had
+# the tag's version. uv publish uploads those of them the index does not list, and nothing else in
 # DIST, such as the .gitignore uv build writes there. Files it lists are
 # skipped rather than sent: a rebuild may differ from the upload by its tools' versions, and uv
 # publish fails on a name the index holds with another hash. Reads UV_PUBLISH_TOKEN.
@@ -31,8 +36,9 @@
 # Both read UV_PUBLISH_URL and UV_PUBLISH_CHECK_URL from the environment, defaulting here to
 # PyPI's upload API and simple index; packaging/pypi/Jenkinsfile sets them while it uploads to
 # TestPyPI. Each fails with a message on standard error: prepare when the latest release cannot
-# be found, its tag is not on main, OUT holds a file or the index cannot be read; upload when
-# DIST lacks a file, the index cannot be read or uv publish fails. Needs bash, curl, git
+# be found, its tag is not v<digits>(.<digits>)* or not on main, OUT holds a file or the index
+# cannot be read; upload when DIST lacks a file or holds a symlink by its name, the index cannot
+# be read or uv publish fails. Needs bash, curl, git
 # and, for upload, uv.
 set -euo pipefail
 
@@ -45,6 +51,7 @@ export UV_PUBLISH_URL=${UV_PUBLISH_URL:-https://upload.pypi.org/legacy/}
 export UV_PUBLISH_CHECK_URL=${UV_PUBLISH_CHECK_URL:-https://pypi.org/simple/}
 
 repo_url=https://github.com/DavidSiegl/readers-digest-opstoil-bot
+constraints=$(dirname "$0")/build-constraints.txt
 # The name the index files the project under (PEP 503); the files carry it with underscores.
 project=readers-digest-opstoil-bot
 
@@ -103,6 +110,7 @@ prepare() {
 
     git archive --format=tar -o "$out/source.tar" "$commit" \
         || { echo "$0: could not export $commit" >&2; exit 1; }
+    cp "$constraints" "$out/build-constraints.txt" || { echo "$0: could not copy $constraints" >&2; exit 1; }
     echo "$version" > "$out/version" || { echo "$0: could not write $out/version" >&2; exit 1; }
     echo "prepared $tag ($commit) in $out"
 }
@@ -112,7 +120,10 @@ upload() {
     local -a files=()
     release_files "$version"
     for f in "$wheel" "$sdist"; do
-        [ -f "$dist/$f" ] || { echo "$0: $dist has no $f" >&2; exit 1; }
+        if [ ! -f "$dist/$f" ] || [ -L "$dist/$f" ]; then
+            echo "$0: $dist has no regular file $f" >&2
+            exit 1
+        fi
     done
 
     read_index

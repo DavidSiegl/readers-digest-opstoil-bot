@@ -410,8 +410,8 @@ repo, so a build dependency could reach that token; agent-estate's
 [ADR 0002](https://github.com/DavidSiegl/agent-estate/blob/main/docs/adr/0002-release-token-on-the-untrusted-agent.md)
 says why that is accepted.
 A job of its own, `packaging/pypi/Jenkinsfile`, then builds the release's tag from source
-in a container on a node without credentials, and uploads its sdist and wheel to the package
-index from a trusted node (`packaging/pypi/publish.sh`): TestPyPI for now, PyPI once a trial
+in a container without network on a node without credentials, its build backend pinned by
+hash, and uploads its sdist and wheel to the package index from a trusted node (`packaging/pypi/publish.sh`): TestPyPI for now, PyPI once a trial
 upload has worked.
 
 ## License

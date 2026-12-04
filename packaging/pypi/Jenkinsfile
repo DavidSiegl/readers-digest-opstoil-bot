@@ -5,17 +5,17 @@
 // It holds the index's token, so it is a Pipeline job of its own, not part of the multibranch
 // job, whose pull-request builds run their own Jenkinsfiles on the untrusted agent before
 // review. Its stages split as Homelab's MegaLinter does (Homelab README "Untrusted builds"):
-// the deploy agents, which hold the token, run only this repository's publish.sh from main;
-// the build, which runs the release's build backend and whatever it fetches, runs on lint0 in
-// a throwaway container, with no credential and away from jenkins_home. It needs:
+// the deploy agents, which hold the token, run only this file's steps and publish.sh, from
+// main; the build, which runs the release's build backend and build hooks, runs on lint0 in a
+// throwaway container, with no credential, no network and away from jenkins_home. It needs:
 //   - "Pipeline script from SCM" on this repository, branch main only, script path
 //     packaging/pypi/Jenkinsfile, so no pull-request build sees the token. What reaches main
 //     does, an agent's pull request that auto-merged included (TODO.md);
 //   - in its folder's credential store, a "Secret text" credential with ID
 //     pypi-readers-digest-opstoil-bot, an API token of the index the environment below names,
 //     scoped to the project once its first upload has created it;
-//   - nodes labelled trusted (with bash, curl, git and uv) and megalinter (with rootless
-//     Docker), whose Job Restrictions admit this job and no agent-written build;
+//   - nodes labelled trusted (with bash, curl, git and uv) and megalinter (with sh, tar and
+//     rootless Docker), whose Job Restrictions admit this job and no agent-written build;
 //   - one "Build Now", since Jenkins registers the triggers below only once the job has run.
 pipeline {
     agent none
@@ -52,7 +52,7 @@ pipeline {
                     if (fileExists('pypi-source/version')) {
                         env.PYPI_VERSION = readFile('pypi-source/version').trim()
                         dir('pypi-source') {
-                            stash name: 'pypi-source', includes: 'source.tar'
+                            stash name: 'pypi-source', includes: 'source.tar,build-constraints.txt'
                         }
                     }
                 }
@@ -75,27 +75,40 @@ pipeline {
                 skipDefaultCheckout()
             }
             environment {
-                // uv and Python 3.12 (.python-version), pinned by digest, so the image is not
-                // what a moved tag names. A bump changes the digest along with the tag.
+                // uv, pip and Python 3.12 (.python-version), pinned by digest, so the image is not
+                // what a moved tag names. A bump changes the digest along with the tag. Python
+                // downloads are off, so a release that raises .python-version past the image's
+                // fails here until the image is bumped with it.
                 UV_IMAGE = 'ghcr.io/astral-sh/uv:0.12.21-python3.12-trixie-slim@sha256:5ae92e4d35b8d586d50ddf4aba6ecdd9f744237284d31c86bf45077e4e17e4bd'
             }
             steps {
                 deleteDir()
                 unstash 'pypi-source'
-                // The source read-only; uv fetches the build backend from PyPI, so the container
-                // keeps the network. Root in lint's rootless Docker is lint, so the files in
-                // dist are lint's to stash and delete.
+                // Two containers. The first, with network, only downloads the build backend's
+                // wheels that build-constraints.txt pins by hash, which runs none of them. The
+                // second builds without network, from those wheels alone, so neither the backend
+                // nor a build hook in the release's tree reaches the LAN cicdbox0 sits on.
+                // Root in lint's rootless Docker is lint, so the files in wheels and dist are
+                // lint's to stash and delete.
                 sh '''
-                    mkdir src dist
+                    mkdir src wheels dist
                     tar -xf source.tar -C src
                     rm source.tar
                     docker run --rm --memory 1g --memory-swap 1g \
+                        -e PIP_DISABLE_PIP_VERSION_CHECK=1 \
+                        -v "$PWD/build-constraints.txt:/build-constraints.txt:ro" -v "$PWD/wheels:/wheels" \
+                        "$UV_IMAGE" python3 -m pip download --quiet --no-deps --only-binary :all: \
+                        --require-hashes -r /build-constraints.txt -d /wheels
+                    docker run --rm --network none --memory 1g --memory-swap 1g \
                         -e UV_PYTHON_DOWNLOADS=never \
-                        -v "$PWD/src:/src:ro" -v "$PWD/dist:/dist" \
-                        "$UV_IMAGE" uv build --quiet --out-dir /dist /src
+                        -v "$PWD/src:/src:ro" -v "$PWD/wheels:/wheels:ro" \
+                        -v "$PWD/build-constraints.txt:/build-constraints.txt:ro" -v "$PWD/dist:/dist" \
+                        "$UV_IMAGE" uv build --quiet --no-index --find-links /wheels \
+                        --build-constraints /build-constraints.txt --require-hashes --out-dir /dist /src
                 '''
+                // Only packages; publish.sh upload checks their names and that none is a symlink.
                 dir('dist') {
-                    stash name: 'pypi-dist', includes: '*'
+                    stash name: 'pypi-dist', includes: '*.whl,*.tar.gz'
                 }
             }
             post {
