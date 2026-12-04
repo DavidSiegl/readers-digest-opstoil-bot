@@ -20,13 +20,17 @@ Features a fuller version could have; none is started.
 
 ## Open issues
 
-- **An agent's pull request can reach the PyPI token.** Auto-merge merges
-  a pull request whatever files it changes, and the
-  readers-digest-opstoil-bot-pypi job runs `packaging/pypi/` from main on
-  the trusted node with the token, so a pull request that edits it runs
-  with the token once it merges (review 28 F4; hyprmuse records the same).
-  Closed by auto-merge holding pull requests that change `packaging/pypi/`,
-  or by the job reading its scripts from a ref only a human can move.
+- **An agent's pull request can reach the trusted node.** Auto-merge
+  merges a pull request whatever files it changes, and the
+  readers-digest-opstoil-bot-pypi job runs `packaging/pypi/publish.sh`
+  from main on the trusted node, the Homelab deploy agents, with the
+  token, so a pull request that edits it runs there once it merges: with
+  this job's token, and with whatever the node's other jobs hold or will
+  run, hyprmuse's PyPI token and AUR key and the deploy's included (review
+  28 F4, S1; hyprmuse records the same; Homelab's README "Untrusted
+  builds" names this job's exception). Closed by auto-merge holding pull
+  requests that change `packaging/pypi/`, or by the job reading its
+  scripts from a ref only a human can move.
 - **The PyPI build uploads what its unpinned backend makes.** The
   readers-digest-opstoil-bot-pypi job builds on lint0, in a container
   without credentials, so the build backend no longer reaches the token or
