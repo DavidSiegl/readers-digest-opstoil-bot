@@ -43,8 +43,8 @@ pipeline {
         stage('Publish') {
             steps {
                 // Two steps, so the build backend and its dependencies, which build runs, never
-                // run under a process that holds the token (publish.sh's header). A process the
-                // build leaves running could still read the upload's environment (TODO.md).
+                // run under a process that holds the token (publish.sh's header). Run as the same
+                // user, they can still change what the upload step runs (TODO.md).
                 sh 'packaging/pypi/publish.sh build dist/pypi'
                 withCredentials([string(credentialsId: 'pypi-readers-digest-opstoil-bot', variable: 'UV_PUBLISH_TOKEN')]) {
                     sh 'packaging/pypi/publish.sh upload dist/pypi'

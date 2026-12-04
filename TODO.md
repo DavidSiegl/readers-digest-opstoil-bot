@@ -27,13 +27,14 @@ Features a fuller version could have; none is started.
   with the token once it merges (review 28 F4; hyprmuse records the same).
   Closed by auto-merge holding pull requests that change `packaging/pypi/`,
   or by the job reading its scripts from a ref only a human can move.
-- **A process the PyPI build leaves running can read the upload's token.**
-  `packaging/pypi/publish.sh build` runs the unpinned build backend in a
-  step without the token, but as the same user on the same node as the
-  `upload` step after it, so a process it leaves behind can read the
-  upload's environment through /proc (review 28 F1). Closed by building
-  in a container or on a node of its own, or by pinning the build backend
-  by hash.
+- **The PyPI build can still reach the upload's token.** `packaging/pypi/publish.sh
+  build` runs the unpinned build backend in a step without the token, but
+  as the same user on the same node as the `upload` step after it. So the
+  backend can change what that step runs, such as `publish.sh` in the
+  workspace or a `uv` the user may write, or leave a process that reads
+  its environment through /proc (review 28 F1, F6). Closed by building in
+  a container or on a node of its own, or by pinning the build backend by
+  hash.
 - **The agents' GitHub token can create releases.** The PyPI job uploads
   the release `releases/latest` names, built from its tag after checking
   the tag is on main, so an agent can choose which commit of main is
