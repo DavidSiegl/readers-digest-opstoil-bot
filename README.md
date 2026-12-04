@@ -144,6 +144,14 @@ keeps the mail.
 
 ## Install
 
+From [PyPI](https://pypi.org/project/readers-digest-opstoil-bot/):
+
+```sh
+uv tool install readers-digest-opstoil-bot     # or: pipx install readers-digest-opstoil-bot
+```
+
+Or from a checkout:
+
 ```sh
 git clone https://github.com/DavidSiegl/readers-digest-opstoil-bot.git && cd readers-digest-opstoil-bot
 uv tool install .            # or: pipx install .
@@ -166,15 +174,15 @@ included, but not Teams, which needs Playwright and its browser.
 chmod +x readers-digest.pyz && ./readers-digest.pyz --version   # or: python3 readers-digest.pyz --version
 ```
 
-Neither the wheel nor the .pyz holds the example config: download
+Neither the packages nor the .pyz hold the example config: download
 [config.example.toml](https://github.com/DavidSiegl/readers-digest-opstoil-bot/blob/main/config.example.toml)
 from the repository for
 [Configure](https://github.com/DavidSiegl/readers-digest-opstoil-bot#configure).
 
-With Teams:
+With Teams (from a checkout, `'.[teams]'`):
 
 ```sh
-uv tool install '.[teams]'
+uv tool install 'readers-digest-opstoil-bot[teams]'
 ~/.local/share/uv/tools/readers-digest-opstoil-bot/bin/playwright install chromium
 ```
 
@@ -409,10 +417,9 @@ One job builds the packages and then publishes them with a token that may write 
 repo, so a build dependency could reach that token; agent-estate's
 [ADR 0002](https://github.com/DavidSiegl/agent-estate/blob/main/docs/adr/0002-release-token-on-the-untrusted-agent.md)
 says why that is accepted.
-A job of its own, `packaging/pypi/Jenkinsfile`, then builds the release's tag from source
-in a container without network on a node without credentials, its build backend pinned by
-hash, and uploads its sdist and wheel to the package index from a trusted node (`packaging/pypi/publish.sh`): TestPyPI for now, PyPI once a trial
-upload has worked.
+A job of its own, `packaging/pypi/Jenkinsfile`, then builds the release's tag from source in
+a container without network on a node without credentials, its build backend pinned by hash,
+and uploads its sdist and wheel to PyPI from a trusted node (`packaging/pypi/publish.sh`).
 
 ## License
 

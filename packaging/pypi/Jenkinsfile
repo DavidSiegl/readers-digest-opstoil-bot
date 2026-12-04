@@ -12,8 +12,8 @@
 //     packaging/pypi/Jenkinsfile, so no pull-request build sees the token. What reaches main
 //     does, an agent's pull request that auto-merged included (TODO.md);
 //   - in its folder's credential store, a "Secret text" credential with ID
-//     pypi-readers-digest-opstoil-bot, an API token of the index the environment below names,
-//     scoped to the project once its first upload has created it;
+//     pypi-readers-digest-opstoil-bot, a pypi.org API token, scoped to the project once its first
+//     upload has created it;
 //   - nodes labelled trusted (with bash, curl, git and uv) and megalinter (with sh, tar and
 //     rootless Docker), whose Job Restrictions admit this job and no agent-written build;
 //   - one "Build Now", since Jenkins registers the triggers below only once the job has run.
@@ -26,14 +26,6 @@ pipeline {
         // releasing, is retried without waiting for the next merge.
         upstream(upstreamProjects: 'Readers-Digest-Opstoil-Bot/main', threshold: hudson.model.Result.SUCCESS)
         cron('H H * * *')
-    }
-
-    // TestPyPI first: until a trial upload has shown the project page and an install from it,
-    // uploads go to test.pypi.org, and the credential holds a TestPyPI token. Moving to pypi.org
-    // removes this block and puts a PyPI token in the credential; publish.sh defaults to PyPI.
-    environment {
-        UV_PUBLISH_URL = 'https://test.pypi.org/legacy/'
-        UV_PUBLISH_CHECK_URL = 'https://test.pypi.org/simple/'
     }
 
     options {

@@ -34,8 +34,8 @@
 # never uploaded, the newer one is.
 #
 # Both read UV_PUBLISH_URL and UV_PUBLISH_CHECK_URL from the environment, defaulting here to
-# PyPI's upload API and simple index; packaging/pypi/Jenkinsfile sets them while it uploads to
-# TestPyPI. Each fails with a message on standard error: prepare when the latest release cannot
+# PyPI's upload API and simple index (TestPyPI's, https://test.pypi.org/legacy/ and
+# https://test.pypi.org/simple/, try a run without touching PyPI). Each fails with a message on standard error: prepare when the latest release cannot
 # be found, its tag is not v<digits>(.<digits>)* or not on main, OUT holds a file or the index
 # cannot be read; upload when DIST lacks a file or holds a symlink by its name, the index cannot
 # be read or uv publish fails. Needs bash, curl, git
