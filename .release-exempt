@@ -1,0 +1,5 @@
+# Paths whose changes reach no user, beside those scripts/release exempts itself; its
+# header says how a line is read.
+
+# The job that publishes a release to PyPI: CI.
+packaging/pypi/Jenkinsfile

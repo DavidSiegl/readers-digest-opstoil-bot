@@ -1,0 +1,57 @@
+// The readers-digest-opstoil-bot-pypi job: builds the latest GitHub release's tag and uploads
+// its sdist and wheel to the package index with packaging/pypi/publish.sh. A build that finds
+// the index current uploads nothing.
+//
+// It holds the index's token, so it is a Pipeline job of its own, not part of the multibranch
+// job, whose pull-request builds run their own Jenkinsfiles on the untrusted agent before
+// review. It needs:
+//   - "Pipeline script from SCM" on this repository, branch main only, script path
+//     packaging/pypi/Jenkinsfile, so no pull-request build sees the token. What reaches main
+//     does, an agent's pull request that auto-merged included;
+//   - in its folder's credential store, a "Secret text" credential with ID
+//     pypi-readers-digest-opstoil-bot, an API token of the index the environment below names
+//     (account-wide for the first upload, then scoped to the project);
+//   - a node labelled trusted that no agent-written build can reach (Job Restrictions), with
+//     bash, curl, git, tar and uv;
+//   - one "Build Now", since Jenkins registers the triggers below only once the job has run.
+pipeline {
+    agent { label 'trusted' }
+
+    triggers {
+        // After each successful build of main (the multibranch job's full name for it), which is
+        // when a release appears; daily too, so a failed run, or a main build that failed after
+        // releasing, is retried without waiting for the next merge.
+        upstream(upstreamProjects: 'Readers-Digest-Opstoil-Bot/main', threshold: hudson.model.Result.SUCCESS)
+        cron('H H * * *')
+    }
+
+    // TestPyPI first: until a trial upload has shown the project page and an install from it,
+    // uploads go to test.pypi.org, and the credential holds a TestPyPI token. Moving to pypi.org
+    // removes this block and puts a PyPI token in the credential; publish.sh defaults to PyPI.
+    environment {
+        UV_PUBLISH_URL = 'https://test.pypi.org/legacy/'
+        UV_PUBLISH_CHECK_URL = 'https://test.pypi.org/simple/'
+    }
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timeout(time: 15, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    stages {
+        stage('Publish') {
+            steps {
+                withCredentials([string(credentialsId: 'pypi-readers-digest-opstoil-bot', variable: 'UV_PUBLISH_TOKEN')]) {
+                    sh 'packaging/pypi/publish.sh'
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+        }
+    }
+}
