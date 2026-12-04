@@ -174,7 +174,7 @@ included, but not Teams, which needs Playwright and its browser.
 chmod +x readers-digest.pyz && ./readers-digest.pyz --version   # or: python3 readers-digest.pyz --version
 ```
 
-Neither the packages nor the .pyz hold the example config: download
+Neither the wheel nor the .pyz holds the example config: download
 [config.example.toml](https://github.com/DavidSiegl/readers-digest-opstoil-bot/blob/main/config.example.toml)
 from the repository for
 [Configure](https://github.com/DavidSiegl/readers-digest-opstoil-bot#configure).

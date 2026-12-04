@@ -1,6 +1,6 @@
-// The readers-digest-opstoil-bot-pypi job: builds the latest GitHub release's tag and uploads
-// what the package index lacks of its sdist and wheel, with packaging/pypi/publish.sh. A build
-// that finds the index current builds and uploads nothing.
+// The job Readers-Digest-Opstoil-Bot/publish/readers-digest-opstoil-bot-pypi: builds the latest
+// GitHub release's tag and uploads what the package index lacks of its sdist and wheel, with
+// packaging/pypi/publish.sh. A build that finds the index current builds and uploads nothing.
 //
 // It holds the index's token, so it is a Pipeline job of its own, not part of the multibranch
 // job, whose pull-request builds run their own Jenkinsfiles on the untrusted agent before
@@ -11,9 +11,11 @@
 //   - "Pipeline script from SCM" on this repository, branch main only, script path
 //     packaging/pypi/Jenkinsfile, so no pull-request build sees the token. What reaches main
 //     does, an agent's pull request that auto-merged included (TODO.md);
-//   - in its folder's credential store, a "Secret text" credential with ID
-//     pypi-readers-digest-opstoil-bot, a pypi.org API token, scoped to the project once its first
-//     upload has created it;
+//   - a folder of its own, publish, beside the multibranch job, and in that folder's credential
+//     store a "Secret text" credential with ID pypi-readers-digest-opstoil-bot, a pypi.org API
+//     token, scoped to the project once its first upload has created it. Not in the outer
+//     folder's store: every job below a folder can bind its credentials, the multibranch job's
+//     pull-request builds included;
 //   - nodes labelled trusted (with bash, curl, git and uv) and megalinter (with sh, tar and
 //     rootless Docker), whose Job Restrictions admit this job and no agent-written build;
 //   - one "Build Now", since Jenkins registers the triggers below only once the job has run.
@@ -21,10 +23,10 @@ pipeline {
     agent none
 
     triggers {
-        // After each successful build of main (the multibranch job's full name for it), which is
+        // After each successful build of main (the multibranch job's branch, by full name), which is
         // when a release appears; daily too, so a failed run, or a main build that failed after
         // releasing, is retried without waiting for the next merge.
-        upstream(upstreamProjects: 'Readers-Digest-Opstoil-Bot/main', threshold: hudson.model.Result.SUCCESS)
+        upstream(upstreamProjects: 'Readers-Digest-Opstoil-Bot/readers-digest-opstoil-bot/main', threshold: hudson.model.Result.SUCCESS)
         cron('H H * * *')
     }
 
