@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/DavidSiegl/readers-digest-opstoil-bot/releases/latest"><img src="https://img.shields.io/github/v/release/DavidSiegl/readers-digest-opstoil-bot" alt="Latest release"></a>
   <a href="https://github.com/DavidSiegl/readers-digest-opstoil-bot/releases"><img src="https://img.shields.io/github/downloads/DavidSiegl/readers-digest-opstoil-bot/total?label=asset%20downloads" alt="Downloads of all release assets"></a>
-  <a href="#review"><img src="https://img.shields.io/badge/LLM%20review-any%20model%2C%20local%20or%20hosted-informational" alt="LLM review: any model, local or hosted"></a>
+  <a href="https://github.com/DavidSiegl/readers-digest-opstoil-bot#review"><img src="https://img.shields.io/badge/LLM%20review-any%20model%2C%20local%20or%20hosted-informational" alt="LLM review: any model, local or hosted"></a>
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/built%20with-Python%203.12%2B-3776AB?logo=python&logoColor=white" alt="Built with Python 3.12 or later"></a>
   <a href="https://github.com/DavidSiegl/readers-digest-opstoil-bot/blob/main/LICENSE"><img src="https://img.shields.io/github/license/DavidSiegl/readers-digest-opstoil-bot" alt="License"></a>
   <a href="https://github.com/DavidSiegl/readers-digest-opstoil-bot/commits/main"><img src="https://img.shields.io/github/last-commit/DavidSiegl/readers-digest-opstoil-bot" alt="Last commit"></a>
@@ -37,7 +37,8 @@ one-line summary, and for whatever asks you for an answer a reply draft.
 The digest then puts the mail that needs you first and FYI and noise
 last, and `review.md` lists every entry with its summary and draft. The
 review is off until you name the command, so nothing leaves your machine
-before you choose where it goes (see [Review](#review)).
+before you choose where it goes (see
+[Review](https://github.com/DavidSiegl/readers-digest-opstoil-bot#review)).
 
 ```markdown
 # Tickets in focus, 2026-11-27 12:01
@@ -167,7 +168,8 @@ chmod +x readers-digest.pyz && ./readers-digest.pyz --version   # or: python3 re
 
 Neither the wheel nor the .pyz holds the example config: download
 [config.example.toml](https://github.com/DavidSiegl/readers-digest-opstoil-bot/blob/main/config.example.toml)
-from the repository for [Configure](#configure).
+from the repository for
+[Configure](https://github.com/DavidSiegl/readers-digest-opstoil-bot#configure).
 
 With Teams:
 
@@ -269,7 +271,7 @@ readers-digest show      # prints the digest and writes digest.md
 | `gui` | Open the window with a tray icon. |
 | `check` | Test the setup, one line per check: the config loads; each account's password command, its login and its folders, with the closest names on the server for a folder that is not there; with Teams on, Playwright, Chromium and the last `teams-login`; that `[review] command` is on PATH. Reads no mail; exit 1 if a check fails. |
 | `teams-login` | Log in to Teams once, in the tool's own browser profile. Waits for a sync that is running, which uses the profile too. |
-| `teams-probe` | Record the shape of Teams' chat calls and the client's HTTP writes, without content, into `teams-probe.json` (see [Teams](#teams)). |
+| `teams-probe` | Record the shape of Teams' chat calls and the client's HTTP writes, without content, into `teams-probe.json` (see [Teams](https://github.com/DavidSiegl/readers-digest-opstoil-bot#teams)). |
 
 `readers-digest --help` and `readers-digest COMMAND --help` list every option.
 

@@ -20,6 +20,33 @@ Features a fuller version could have; none is started.
 
 ## Open issues
 
+- **An agent's pull request can reach the PyPI token.** Auto-merge merges
+  a pull request whatever files it changes, and the
+  readers-digest-opstoil-bot-pypi job runs `packaging/pypi/` from main on
+  the trusted node with the token, so a pull request that edits it runs
+  with the token once it merges (review 28 F4; hyprmuse records the same).
+  Closed by auto-merge holding pull requests that change `packaging/pypi/`,
+  or by the job reading its scripts from a ref only a human can move.
+- **A process the PyPI build leaves running can read the upload's token.**
+  `packaging/pypi/publish.sh build` runs the unpinned build backend in a
+  step without the token, but as the same user on the same node as the
+  `upload` step after it, so a process it leaves behind can read the
+  upload's environment through /proc (review 28 F1). Closed by building
+  in a container or on a node of its own, or by pinning the build backend
+  by hash.
+- **The agents' GitHub token can create releases.** The PyPI job uploads
+  the release `releases/latest` names, built from its tag after checking
+  the tag is on main, so an agent can choose which commit of main is
+  uploaded but not put other code on the index. The wheel and
+  `readers-digest.pyz` that README's Install downloads from a release are
+  not checked at all: an agent could replace them (review 28 F4). Closed
+  by giving the Release stage a token agents never hold.
+- **`packaging/pypi/publish.sh` has no committed test.** It was run by
+  hand on 2026-12-04 against GitHub's v0.24.0 and test.pypi.org (nothing
+  listed) and a local index listing the wheel or both files; its upload
+  was not run, and nothing in `scripts/gate` runs it (review 28 F4).
+  Closed by a test that drives it against stand-ins for GitHub's
+  `releases/latest` redirect, the origin remote and a local index.
 - **A reply goes to whoever wrote last, not to Reply-To.** The window's
   reply button addresses the From of the thread's latest mail, since
   sync keeps no Reply-To header and does not know the reader's own

@@ -1,13 +1,13 @@
 // The readers-digest-opstoil-bot-pypi job: builds the latest GitHub release's tag and uploads
-// its sdist and wheel to the package index with packaging/pypi/publish.sh. A build that finds
-// the index current uploads nothing.
+// what the package index lacks of its sdist and wheel, with packaging/pypi/publish.sh. A build
+// that finds the index current uploads nothing.
 //
 // It holds the index's token, so it is a Pipeline job of its own, not part of the multibranch
 // job, whose pull-request builds run their own Jenkinsfiles on the untrusted agent before
 // review. It needs:
 //   - "Pipeline script from SCM" on this repository, branch main only, script path
 //     packaging/pypi/Jenkinsfile, so no pull-request build sees the token. What reaches main
-//     does, an agent's pull request that auto-merged included;
+//     does, an agent's pull request that auto-merged included (TODO.md);
 //   - in its folder's credential store, a "Secret text" credential with ID
 //     pypi-readers-digest-opstoil-bot, an API token of the index the environment below names
 //     (account-wide for the first upload, then scoped to the project);
@@ -42,8 +42,12 @@ pipeline {
     stages {
         stage('Publish') {
             steps {
+                // Two steps, so the build backend and its dependencies, which build runs, never
+                // run under a process that holds the token (publish.sh's header). A process the
+                // build leaves running could still read the upload's environment (TODO.md).
+                sh 'packaging/pypi/publish.sh build dist/pypi'
                 withCredentials([string(credentialsId: 'pypi-readers-digest-opstoil-bot', variable: 'UV_PUBLISH_TOKEN')]) {
-                    sh 'packaging/pypi/publish.sh'
+                    sh 'packaging/pypi/publish.sh upload dist/pypi'
                 }
             }
         }
