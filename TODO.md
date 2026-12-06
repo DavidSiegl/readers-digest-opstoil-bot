@@ -146,6 +146,23 @@ Features a fuller version could have; none is started.
   is a hand-written rule and tracker per repository (config.example.toml).
   Closed by letting a subject group, such as the repository, be part of the
   tracker.
+- **A channel reply without its thread's id stands alone.** A feed item
+  with no `sourceReplyChainId` is taken as a root post
+  (`teams/channel.py`, `_activity`), so its link opens the reply as a
+  thread and two such replies of one thread are listed, announced and
+  reviewed apart. The fetched post's `conversationLink`
+  (`;messageid=<root id>`, docs/research/teams-activity-feed.md) names the
+  root; closed by taking `root_id` from it in `teams/web.py`'s `_with_text`.
+- **An edited channel post keeps its first text.** `_with_text`
+  (`teams/web.py`) fetches a post once and reuses that text while the
+  activity stays unread, so an edit made after that is not shown in the
+  digest or the review prompt. Closed by storing the version the text was
+  fetched at and fetching again when the feed item's is newer.
+- **Unread channel activities past the feed's third page are dropped.**
+  `FEED_PAGES` (`teams/web.py`) bounds the read, and `record_activities`
+  replaces what is stored, so an unread mention that 600 newer feed items
+  push back leaves the digest while still unread. Closed by stopping only
+  at Mark all as read, with a larger bound kept as a guard.
 - **GitLab tickets have no link.** A rule's `url` takes only subject
   groups (`rules._check_url`), and GitLab's subjects name the project by
   its display name; the path is only in the text

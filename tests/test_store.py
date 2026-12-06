@@ -731,7 +731,7 @@ def test_thread_of_gives_a_mail_gone_or_not_and_its_thread_in_its_folder_less_ma
 
 
 def test_record_activities_replaces_what_is_stored_and_a_tag_lasts_while_its_activity_does(store):
-    a, b = activity("1", at(1)), activity("2", at(2), kind="reply", root="200")
+    a, b = activity("1", at(1)), replace(activity("2", at(2), kind="reply", root="200"), whole=True)
     store.record_activities([b, a])
     assert store.teams_activities() == [a, b]
     store.record_tags([Tag("teams-channel:2", "me", "question", "", None)], at(2))

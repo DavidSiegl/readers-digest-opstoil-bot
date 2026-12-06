@@ -223,11 +223,11 @@ def test_the_feed_is_read_from_mark_all_as_read_on_and_each_new_post_fetched_who
     from readers_digest.teams.channel import Activity, Channel
     me, base = "8:orgid:me", "https://chats"
     feed = f"{base}/users/ME/conversations/48%3Anotifications"
-    seen = {"3": Activity("3", "mention", "19:c@thread.tacv2", "103", "100", at(1), "Ada", "stored text", "", "", "")}
+    seen = {"3": Activity("3", "mention", "19:c@thread.tacv2", "103", "100", at(1), "Ada", "stored text", "", "", "",
+                          whole=True)}
     ctx = Service((200, {"properties": {"consumptionHorizonBookmark": "0;1500;0"}}),
                   (200, {"messages": [feed_item(4), feed_item(3), feed_item(2, "true"), feed_item(1)],
                          "_metadata": {"backwardLink": f"{base}/older"}}),
-                  (200, {"messages": [], "_metadata": {"backwardLink": "https://elsewhere/older"}}),
                   (500, None))
     skipped = []
     acts = web._activities(ctx, base, {}, me, {"19:c@thread.tacv2": Channel("Ops", "Platform", "g")}, "t", seen,
@@ -237,8 +237,29 @@ def test_the_feed_is_read_from_mark_all_as_read_on_and_each_new_post_fetched_who
                                                                     ("4", "preview 4", "Ops", "t")]
     assert ctx.urls[0] == feed
     assert ctx.urls[1].startswith(feed + "/messages?") and "startTime=1" in ctx.urls[1]
-    assert ctx.urls[2:] == [f"{base}/older", f"{base}/users/ME/conversations/19%3Ac%40thread.tacv2/messages/104"]
+    # Page 1 reaches back past Mark all as read, so no older page is asked for.
+    assert ctx.urls[2:] == [f"{base}/users/ME/conversations/19%3Ac%40thread.tacv2/messages/104"]
     assert skipped == ["the post 104 in Platform › Ops: the chat service answered 500"]
+
+
+def test_a_full_page_newer_than_mark_all_as_read_is_followed_by_the_next(web, monkeypatch):
+    base = "https://chats"
+    monkeypatch.setattr(web, "PAGE_SIZE", 2)
+    ctx = Service((200, {"properties": {"consumptionHorizonBookmark": "0;500;0"}}),
+                  (200, {"messages": [feed_item(4, "true"), feed_item(3, "true")],
+                         "_metadata": {"backwardLink": f"{base}/older"}}),
+                  (200, {"messages": [feed_item(2, "true")], "_metadata": {"backwardLink": f"{base}/oldest"}}))
+    assert web._activities(ctx, base, {}, "8:orgid:me", {}, None, {}, []) == []
+    assert ctx.urls[2:] == [f"{base}/older"]
+
+
+def test_a_post_whose_fetch_failed_is_fetched_again_on_the_next_read(web):
+    from readers_digest.teams.channel import Activity
+    base = "https://chats"
+    seen = {"4": Activity("4", "mention", "19:c@thread.tacv2", "104", "100", at(1), "Ada", "preview 4", "", "", "")}
+    ctx = Service((200, {}), (200, {"messages": [feed_item(4)]}), (200, text("104", content="whole post")))
+    [a] = web._activities(ctx, base, {}, "8:orgid:me", {}, None, seen, [])
+    assert (a.text, a.whole) == ("whole post", True)
 
 
 def test_a_post_fetched_whole_replaces_the_preview(web):

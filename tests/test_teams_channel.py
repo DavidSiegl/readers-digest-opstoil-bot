@@ -52,6 +52,11 @@ def test_a_channel_mention_is_read_with_its_channels_names_and_the_tenant():
                          "can you check the rollout?", "Deployments", "Platform", "group-1", "tenant-1")
 
 
+@pytest.mark.parametrize("kind", [["mention"], {"type": "mention"}, 7])
+def test_an_item_whose_kind_is_not_a_string_is_left_out(kind):
+    assert acts(item(kind)) == []
+
+
 @pytest.mark.parametrize("kind, sub", [("mention", "team"), ("mention", "channel"), ("mention", "tag"),
                                        ("reply", ""), ("replyToReply", "")])
 def test_every_mention_and_both_reply_kinds_count(kind, sub):

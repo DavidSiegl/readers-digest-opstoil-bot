@@ -216,8 +216,9 @@ def read(db: Path, settings: TeamsSettings, known: dict[str, datetime] | None = 
     The activities are None when the feed could not be read (a line says
     why), not a claim that nothing is unread. Each one's post is fetched
     whole once: one in `seen`, the activities as last stored by id, keeps
-    the text it has there. A post that cannot be fetched keeps the feed's
-    preview, with a line saying so.
+    the text it has there if that is whole (Activity.whole). A post that
+    cannot be fetched keeps the feed's preview, with a line saying so, and
+    is tried again on the next read.
 
     Raises TeamsError (NotLoggedIn among them), PlaywrightError, or OSError
     when the profile directory cannot be made.
@@ -340,8 +341,11 @@ def _activities(ctx: BrowserContext, base: str, headers: dict, me: str, names: d
         for _ in range(FEED_PAGES):
             page = _get(ctx, url, headers)
             acts += channel.activities(page, me, names, tenant, before)
-            url = chat.backward_link(page)
-            if not url.startswith(base + "/"):
+            # A short page is the feed's last, and one reaching back past Mark
+            # all as read has nothing unread behind it.
+            url, oldest = chat.backward_link(page), channel.oldest(page)
+            if len(page.get("messages") or []) < PAGE_SIZE or (before and oldest and oldest <= before) \
+                    or not url.startswith(base + "/"):
                 break
     except (TeamsError, ValueError) as e:
         skipped.append(f"the activity feed: {e}")
@@ -351,10 +355,10 @@ def _activities(ctx: BrowserContext, base: str, headers: dict, me: str, names: d
 
 def _with_text(ctx: BrowserContext, base: str, headers: dict, a: Activity, me: str, seen: Activity | None,
                skipped: list[str]) -> Activity:
-    """`a` with its post's whole text: `seen`'s when it was stored before, else fetched; the preview when the
-    post cannot be fetched (a line in `skipped`) or holds no text."""
-    if seen is not None:
-        return replace(a, text=seen.text)
+    """`a` with its post's whole text (Activity.whole): `seen`'s when that is whole, else fetched; the preview,
+    not whole, when the post cannot be fetched (a line in `skipped`), so the next read tries again."""
+    if seen is not None and seen.whole:
+        return replace(a, text=seen.text, whole=True)
     url = f"{base}/users/ME/conversations/{quote(a.channel_id, safe='')}/messages/{quote(a.message_id, safe='')}"
     try:
         m = chat.message(a.channel_id, _get(ctx, url, headers), me)
@@ -364,7 +368,7 @@ def _with_text(ctx: BrowserContext, base: str, headers: dict, a: Activity, me: s
     except TeamsError as e:
         skipped.append(f"the post {a.message_id} in {channel.place(a)}: {e}")
         return a
-    return replace(a, text=m.text) if m is not None else a
+    return replace(a, text=m.text if m is not None else a.text, whole=True)
 
 
 def _messages_url(base: str, c: Conversation, page_size: int) -> str:

@@ -171,7 +171,8 @@ CREATE TABLE IF NOT EXISTS teams_activity (
     channel     TEXT NOT NULL,
     team        TEXT NOT NULL,
     group_id    TEXT NOT NULL,
-    tenant      TEXT
+    tenant      TEXT,
+    whole       INTEGER NOT NULL DEFAULT 0
 );
 
 -- What the notifier has announced, so each thing is announced once: a
@@ -880,14 +881,15 @@ class Store:
             self.con.execute("DELETE FROM teams_activity")
             self.con.executemany(
                 "INSERT OR REPLACE INTO teams_activity (id, kind, channel_id, message_id, root_id, at, sender_name,"
-                " text, channel, team, group_id, tenant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " text, channel, team, group_id, tenant, whole) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [(a.id, a.kind, a.channel_id, a.message_id, a.root_id, _utc(a.at), a.sender_name, a.text, a.channel,
-                  a.team, a.group_id, a.tenant) for a in acts])
+                  a.team, a.group_id, a.tenant, a.whole) for a in acts])
 
     def teams_activities(self) -> list[Activity]:
         """The stored channel activities, oldest first."""
         return [Activity(r["id"], r["kind"], r["channel_id"], r["message_id"], r["root_id"], _dt(r["at"]),
-                         r["sender_name"], r["text"], r["channel"], r["team"], r["group_id"], r["tenant"])
+                         r["sender_name"], r["text"], r["channel"], r["team"], r["group_id"], r["tenant"],
+                         bool(r["whole"]))
                 for r in self.con.execute("SELECT * FROM teams_activity ORDER BY at, id")]
 
     def teams_latest(self) -> dict[str, datetime]:

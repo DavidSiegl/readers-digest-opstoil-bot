@@ -62,13 +62,16 @@ class Activity:
     id: str
     # "mention" or "reply" (KINDS).
     kind: str
+    # The channel's conversation id ("19:…@thread.tacv2").
     channel_id: str
     # The post itself, and the root post of its thread (the same for a root post).
     message_id: str
     root_id: str
+    # When the post was made, UTC: the activity's own time, else when its feed item arrived.
     at: datetime
+    # Who made the post, as Teams displays them; "" when the item does not say.
     sender_name: str
-    # The post's text: the feed's preview, cut by the service, until teams.web fetched the post whole.
+    # The post's text: the feed's preview, cut by the service, unless `whole`.
     text: str
     # The channel's and its team's names, "" when neither the teams list nor the item gives one.
     channel: str
@@ -77,6 +80,10 @@ class Activity:
     group_id: str
     # The Microsoft tenant, for links; None when unknown.
     tenant: str | None = None
+    # True when teams.web has fetched the post and `text` is all of it (or the
+    # post had no text and the preview stands for it); False while `text` is
+    # the preview, so the post is still to be fetched.
+    whole: bool = False
 
 
 @dataclass(frozen=True)
@@ -117,6 +124,14 @@ def read_before(feed: dict) -> datetime | None:
     # "0;<ms>;0" as the client writes it; else the first part is the time.
     parts = raw.split(";")
     return _ms(parts[1] if len(parts) > 1 and parts[0] == "0" else parts[0])
+
+
+def oldest(page: dict) -> datetime | None:
+    """When the oldest item of one page of the feed's messages (`page`, one activities() accepted) arrived, as
+    read_before() is compared with; None when no item says. Every item counts, of any kind, read or not."""
+    times = [t for m in page.get("messages") or [] if isinstance(m, dict)
+             if (t := _ms(m.get("version")) or _ms(m.get("id"))) is not None]
+    return min(times, default=None)
 
 
 def activities(page: dict, me: str, names: dict[str, Channel], tenant: str | None,
@@ -164,7 +179,8 @@ def _someone_elses_channel_post(act: dict, me: str) -> bool:
     is still there, by someone other than `me`; when true, its activityType, sourceThreadId (a str) and
     sourceMessageId (an id) are there."""
     channel_id = act.get("sourceThreadId")
-    return act.get("activityType") in KINDS and isinstance(channel_id, str) \
+    kind = act.get("activityType")
+    return isinstance(kind, str) and kind in KINDS and isinstance(channel_id, str) \
         and bool(_id(act.get("sourceMessageId"))) and act.get("sourceUserId") != me \
         and act.get("messagePreviewTemplateOption") != "deleted" \
         and (act.get("sourceThreadType") in CHANNEL_TYPES or channel_id.endswith(CHANNEL_SUFFIX))
