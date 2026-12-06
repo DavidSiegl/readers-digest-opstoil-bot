@@ -84,6 +84,19 @@ def current_tags(store: Store, mail_threads: Iterable[Thread]) -> dict[str, Tag]
     return {k: t for k, t in store.tags().items() if k not in stale}
 
 
+def thread_tag(store: Store, x: Thread) -> Tag | None:
+    """The review's tag of `x`, a thread as the store holds all of it (Store.thread_of), as current_tags would
+    leave it for a digest whose `since` cut the thread where the review began reading it.
+
+    So mail before the first one the tag was made from does not count
+    against it; mail after it that the review did not read does. None when
+    the thread has no tag, or that leaves none.
+    """
+    reviewed = store.reviewed_mail()
+    first = next((i for i, m in enumerate(x.mails) if reviewed.get(m.message_id) == x.key), 0)
+    return current_tags(store, [Thread(x.mails[first:])]).get(x.key)
+
+
 @dataclass(frozen=True)
 class Digest:
     """What the digest shows; format_digest renders it, and the window shows the same."""

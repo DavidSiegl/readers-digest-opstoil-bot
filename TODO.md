@@ -11,10 +11,6 @@ Features a fuller version could have; none is started.
   Zammad have no such page buildable from the ticket's number in the mail.
 - **Teams notification mail.** Parse Teams' "you have unread messages" mail
   as a fallback when the web session is logged out.
-- **A `mail` command.** `show` lists inbox mail since the previous working
-  day; nothing prints one mail whole with its review tag and draft, by
-  Message-ID, optionally as JSON for scripts. Closed by such a command
-  reading only the state db.
 - **Teams channels.** Read channel posts that mention the reader, not only
   chats.
 

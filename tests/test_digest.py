@@ -14,6 +14,7 @@ from readers_digest.digest import (
     mail_group,
     previous_working_day,
     sender_name,
+    thread_tag,
     threads,
 )
 from readers_digest.store import Source, Store, Tag, Ticket
@@ -468,3 +469,13 @@ def test_a_snoozed_ticket_that_closed_is_listed_as_closed(store, cfg):
     store.record([mail("[OPS-1] a is now Closed", at(3))])
     d = collect(store, cfg, at(2), at(4))
     assert ids(d.closed) == ["OPS-1"] and d.snoozed == []
+
+
+def test_thread_tag_ignores_older_mail_the_review_never_read_but_not_newer_mail(store):
+    mails = thread(4)
+    store.record(mails[:3])
+    tag_thread(store, mails[1:3], "me", "request")  # the review's window began at <t1@x>
+    assert thread_tag(store, Thread(tuple(mails[:3]))).act == "me"
+    store.record(mails[3:])
+    assert thread_tag(store, Thread(tuple(mails))) is None
+    assert thread_tag(store, Thread(tuple(thread(1, root="<lone@x>")))) is None
