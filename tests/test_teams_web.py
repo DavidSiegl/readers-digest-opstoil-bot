@@ -26,6 +26,7 @@ def web(monkeypatch):
     except ImportError:
         fake = types.ModuleType("playwright.sync_api")
         fake.Error = type("Error", (Exception,), {})
+        fake.TimeoutError = type("TimeoutError", (fake.Error,), {})
         fake.BrowserContext = fake.Page = object
         fake.sync_playwright = None
         monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
@@ -162,7 +163,7 @@ def test_the_newest_text_message_of_a_chat_is_looked_for_in_one_short_page(web):
     ctx = Service((200, {"messages": [text("10", kind="Event/Call", when="2026-11-05T11:00:00Z"),
                                       text("11", properties={"deletetime": "1"}), text("9")]}),
                   (200, {"messages": [text("12", kind="Event/Call")]}), (500, None), (200, []),
-                  web.PlaywrightError("Timeout 30000ms exceeded"))
+                  web.PlaywrightTimeout("Timeout 30000ms exceeded"), web.PlaywrightError("Target closed"))
     assert web._last(ctx, "https://chats", {}, c, me) == LastMessage("9", at(5), "Bob", False)
     assert ctx.urls[0].startswith("https://chats/users/ME/conversations/19%3Aa%40x/messages?") \
         and ctx.urls[0].endswith(f"&pageSize={web.LAST_PAGE_SIZE}")
@@ -173,6 +174,9 @@ def test_the_newest_text_message_of_a_chat_is_looked_for_in_one_short_page(web):
         web._last(ctx, "https://chats", {}, c, me)
     with pytest.raises(web.TeamsError, match="did not answer: Timeout"):
         web._last(ctx, "https://chats", {}, c, me)
+    # A closed browser fails the whole read, not one chat.
+    with pytest.raises(web.PlaywrightError, match="Target closed"):
+        web._last(ctx, "https://chats", {}, c, me)
 
 
 def test_a_1to1_chats_newest_text_comes_from_this_read_then_from_before_then_from_the_chat_service(web):
@@ -180,7 +184,7 @@ def test_a_1to1_chats_newest_text_comes_from_this_read_then_from_before_then_fro
     stored, now, me = LastMessage("1", at(4), "Bob", False), at(6), "8:orgid:me"
     listed = Conversation("l", "1:1", "", at(5), last=LastMessage("2", at(5), "Bob", False))
     a = Conversation("a", "1:1", "", at(5))
-    ctx, skipped = Service((200, {"messages": [text("9")]}), (500, None)), []
+    ctx, skipped = Service((200, {"messages": [text("9")]}), (500, None), (200, {"messages": []})), []
 
     def with_last(c, fetched=(), before=None):
         return web._with_last(ctx, "https://chats", {}, c, me, now, list(fetched), before, skipped)
@@ -200,6 +204,8 @@ def test_a_1to1_chats_newest_text_comes_from_this_read_then_from_before_then_fro
     # A message since what was stored: asked; a failed ask keeps what was stored.
     before = Conversation("a", "1:1", "", at(4), last=stored)
     assert with_last(a, before=before).last == LastMessage("9", at(5), "Bob", False)
+    assert with_last(a, before=before).last == stored
+    # No text among the newest messages asked for: what was stored stays.
     assert with_last(a, before=before).last == stored
     assert skipped == ["1:1 a, its newest text message: the chat service answered 500"]
 

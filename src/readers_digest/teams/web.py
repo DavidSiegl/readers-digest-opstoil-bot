@@ -30,6 +30,7 @@ from urllib.parse import quote
 
 from playwright.sync_api import BrowserContext, Page, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from readers_digest import write_private
 from readers_digest.config import TeamsSettings
@@ -278,8 +279,9 @@ def _with_last(ctx: BrowserContext, base: str, headers: dict, c: Conversation, m
     messages of `c`, which reach to now; `before`, the chat as last stored,
     if no message has come since (same last_message_at); the newest
     LAST_PAGE_SIZE messages asked of the chat service, if `c` was active
-    within LAST_SENDER_DAYS of `now`. A failure to ask is added to
-    `skipped`, and what `before` knew is kept.
+    within LAST_SENDER_DAYS of `now`, if they hold one. Where they hold none,
+    or asking fails (added to `skipped`), what `before` knew is kept, even a
+    text deleted since.
     """
     if c.last is not None or c.kind != "1:1":
         return c
@@ -291,7 +293,7 @@ def _with_last(ctx: BrowserContext, base: str, headers: dict, c: Conversation, m
             or c.last_message_at <= now - timedelta(days=LAST_SENDER_DAYS):
         return replace(c, last=known)
     try:
-        return replace(c, last=_last(ctx, base, headers, c, me))
+        return replace(c, last=_last(ctx, base, headers, c, me) or known)
     except TeamsError as e:
         skipped.append(f"{c.kind} {c.title or c.id[:12]}, its newest text message: {e}")
         return replace(c, last=known)
@@ -314,10 +316,11 @@ def _messages_url(base: str, c: Conversation, page_size: int) -> str:
 
 def _get(ctx: BrowserContext, url: str, headers: dict) -> dict:
     """The JSON object the chat service answers a GET of `url` with; TeamsError if it answers anything else, or
-    not at all (a timeout after REQUEST_TIMEOUT_MS among them)."""
+    not within REQUEST_TIMEOUT_MS. Any other PlaywrightError (a closed browser) is raised as it is: the read
+    as a whole has failed, not one chat."""
     try:
         r = ctx.request.get(url, headers=headers, timeout=REQUEST_TIMEOUT_MS)
-    except PlaywrightError as e:
+    except PlaywrightTimeout as e:
         raise TeamsError(f"the chat service did not answer: {e}") from e
     if not r.ok:
         raise TeamsError(f"the chat service answered {r.status}")

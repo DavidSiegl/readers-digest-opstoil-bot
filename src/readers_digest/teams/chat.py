@@ -44,9 +44,10 @@ LINK_PREFIX = "https://teams.microsoft.com/l/"
 
 @dataclass(frozen=True)
 class LastMessage:
-    """A chat's newest text message (one of TEXT_TYPES, not deleted): who wrote it, and when it arrived."""
+    """A chat's newest text message (one of TEXT_TYPES, not deleted): who wrote it, and when."""
 
     id: str
+    # composeTime when the chat list named it (last_message), arrival when the chat service did (newest_text).
     sent_at: datetime
     sender_name: str
     # Written by the reader.
@@ -94,7 +95,7 @@ class Message:
 
 @dataclass(frozen=True)
 class Waiting:
-    """A 1:1 chat whose newest message, a text from the other person, the reader has not answered (waiting()).
+    """A 1:1 chat whose newest text message, from the other person, the reader has not answered (waiting()).
 
     Who wrote it and when: conversation.last.
     """

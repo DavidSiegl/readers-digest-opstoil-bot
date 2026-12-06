@@ -129,8 +129,8 @@ Features a fuller version could have; none is started.
   "With LAST_SENDER_DAYS = 30, a `window_days` above 30 lists no chat past
   30 days on the fallback path." A chat whose newest text was stored
   before keeps it, so only a chat first seen, or last asked about, more
-  than 30 days ago is missed, and a text followed by 20 messages of other
-  types too. Closed by the list naming the newest text (above), or by
+  than 30 days ago is missed, and one first seen with its text followed by
+  20 messages of other types. Closed by the list naming the newest text (above), or by
   bounding the lookup by `[digest] window_days` instead of a constant.
 - **A ticket's state cannot come from a header.** Rules read Subject,
   From and the start of the body, but no other header, so Bugzilla's and
