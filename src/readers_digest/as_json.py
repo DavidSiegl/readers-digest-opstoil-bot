@@ -69,8 +69,9 @@ def mail(m: Mail, gone: bool, thread_key: str, tag: Tag | None, tz: tzinfo | Non
 
 
 def dumps(obj: dict) -> str:
-    """`obj` as indented JSON, non-ASCII text as itself but C1 controls and DEL escaped as \\u00XX like the C0
-    ones, so that printing it sends no escape sequence someone else wrote to a terminal (digest.clean)."""
+    """`obj` as indented JSON, non-ASCII text as itself but C1 controls and DEL escaped as \\u00XX (json.dumps
+    escapes the C0 ones), so that printing it sends no escape sequence someone else wrote to a terminal
+    (digest.clean)."""
     return _C1.sub(lambda c: f"\\u{ord(c[0]):04x}", json.dumps(obj, ensure_ascii=False, indent=2))
 
 
@@ -156,6 +157,5 @@ def _unread(u: Unread, d: Digest, tz: tzinfo | None) -> dict:
 def _waiting(w: Waiting, d: Digest, tz: tzinfo | None) -> dict:
     c, last = w.conversation, w.conversation.last
     assert last is not None, "teams.chat.waiting lists only chats with one"
-    # review_key's form (teams.chat.review_key), naming the message waited on.
     return {"key": f"teams:{c.id}:{last.id}", "id": c.id, "title": d.teams_titles.get(c.id, c.title),
             "sender": last.sender_name, "sent_at": _time(last.sent_at, tz), "text": w.text or None}

@@ -313,17 +313,19 @@ def mail(store: Store, message_id: str, as_json_: bool) -> int:
         return EXIT_FAILED
     m, mails = found
     gone = all(x.message_id != m.message_id for x in mails)
-    # A thread all gone has no tag the digest could show; its key is still the mail's own thread's.
-    tag = thread_tag(store, Thread(tuple(mails))) if mails else None
-    key = Thread(tuple(mails) or (m,)).key
+    # With all of its thread gone (archived after acting on it, say), the mail stands for the thread it left, so
+    # that its tag and draft still show.
+    x = Thread(tuple(mails) or (m,))
+    tag, key = thread_tag(store, x), x.key
     if as_json_:
         print(as_json.dumps(as_json.mail(m, gone, key, tag)))
         return EXIT_OK
     flags = ", ".join(f for f, on in (("answered", m.answered), ("flagged", m.flagged)) if on) or "none"
+    note = as_json.text_note(m) or ""
     out = [f"From: {clean(m.sender)}", f"Date: {m.sent_at.astimezone().strftime('%Y-%m-%d %H:%M')}",
            f"Subject: {clean(m.subject)}", f"Folder: {clean(m.account)}/{clean(m.folder)}"
            + (" (gone from it)" if gone else ""), f"Message-ID: {clean(m.message_id)}", f"Flags: {flags}", "",
-           clean_text(m.body_text) if m.body_text is not None else f"(text not kept: {as_json.text_note(m)})", ""]
+           clean_text(m.body_text) if m.body_text is not None else f"(text not kept: {clean(note)})", ""]
     if tag is None:
         out.append("Review: not reviewed, or a newer mail came since")
     else:

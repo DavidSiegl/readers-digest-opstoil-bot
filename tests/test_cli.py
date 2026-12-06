@@ -621,3 +621,11 @@ def test_mail_says_a_mail_gone_from_its_folder_is_gone_and_keeps_its_thread_s_ta
     assert main(home, "mail", "<t2@x>", "--json") == 0
     out = json.loads(capsys.readouterr().out)
     assert out["mail"]["gone"] is True and out["tag"]["act"] == "me" and out["thread_key"] == mail_key("<t0@x>")
+
+
+def test_mail_whose_whole_thread_left_its_folder_still_shows_its_tag_and_draft(home, known_store, cfg, capsys):
+    with Store(known_store, cfg.rules) as s:
+        s.mark_gone("work", "INBOX", at(9), [])
+    assert main(home, "mail", "<t1@x>") == 0
+    out = capsys.readouterr().out
+    assert "(gone from it)" in out and out.endswith("Review: me, request: Asks for the plan\n\nDraft:\nHere it is.\n")
