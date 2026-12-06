@@ -1,4 +1,5 @@
-"""State -> Markdown digest: open tickets by state, what is new, stale or closed, new mail, unread Teams chats.
+"""State -> Markdown digest: open tickets by state, what is new, stale or closed, new mail, Teams chats unread
+or waiting for a reply.
 
 Reads only the store and the config: no network, no clock. The caller
 passes `now` and `since`, so the same state always renders the same text.
@@ -14,7 +15,7 @@ from itertools import pairwise
 from readers_digest.config import Config, DigestSettings
 from readers_digest.meetings import Meeting, meetings_between
 from readers_digest.store import LastRuns, Mail, Snooze, Source, Store, Tag, Ticket
-from readers_digest.teams.chat import Message, Unread, display_title, link, unread
+from readers_digest.teams.chat import Message, Unread, Waiting, display_title, link, unread, waiting
 
 # The subjects of unparsed mail the footer lists, newest first.
 UNPARSED_SHOWN = 5
@@ -139,7 +140,9 @@ class Digest:
     # What Teams marks unread, by conversation, most recent first. Teams'
     # own read marker decides, not `since`.
     teams_unread: list[Unread]
-    # A name for each conversation of teams_unread: its title, or who is in it.
+    # 1:1 chats waiting for the reader's reply (teams.chat.waiting), within window_days's default.
+    teams_waiting: list[Waiting]
+    # A name for each conversation of teams_unread and teams_waiting: its title, or who is in it.
     teams_titles: dict[str, str]
     # Mail of tickets folders no rule matched: how many, and the newest subjects.
     unparsed: int
@@ -186,6 +189,8 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
     for m in msgs:
         by_conv.setdefault(m.conversation_id, []).append(m)
     teams_unread = unread(convs, msgs)
+    teams_waiting = waiting(convs, msgs, now, timedelta(hours=cfg.teams.reply_after_hours),
+                            timedelta(days=s.window_days.default))
     unparsed, subjects = store.unparsed(UNPARSED_SHOWN)
     today = now.astimezone().date()
     return Digest(
@@ -212,8 +217,9 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         teams_enabled=cfg.teams.enabled,
         teams_runs=store.last_runs(Source.TEAMS),
         teams_unread=teams_unread,
-        teams_titles={u.conversation.id: display_title(u.conversation, by_conv.get(u.conversation.id, []))
-                      for u in teams_unread},
+        teams_waiting=teams_waiting,
+        teams_titles={c.id: display_title(c, by_conv.get(c.id, []))
+                      for c in [u.conversation for u in teams_unread] + [w.conversation for w in teams_waiting]},
         unparsed=unparsed,
         unparsed_subjects=subjects,
     )
@@ -370,6 +376,7 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
     # Only once Teams has been read: "None" would be a claim before then.
     if d.teams_enabled and d.teams_runs.last_ok_at:
         _section(out, "Unread in Teams", [_unread_line(u, d, t) for u in d.teams_unread])
+        _section(out, "Waiting for your reply in Teams", [_waiting_line(w, d, t) for w in d.teams_waiting])
 
     out += ["---", "", _footer_line(d, t)]
     if d.hidden:
@@ -511,12 +518,30 @@ def _unread_line(u: Unread, d: Digest, t: Callable[[datetime], str]) -> str:
             f"{md(said(last))}")
 
 
+def _waiting_line(w: Waiting, d: Digest, t: Callable[[datetime], str]) -> str:
+    c = w.conversation
+    return f"- [{md(d.teams_titles.get(c.id, c.title))}](<{link(c)}>) · {md(waited(w, t))}"
+
+
 def said(m: Message) -> str:
     """`m` on one line: who, and what they wrote, cut at SAID_WIDTH."""
-    text = clean(m.text) or "(text expired)"
+    return _said(m.sender_name, clean(m.text) or "(text expired)")
+
+
+def waited(w: Waiting, t: Callable[[datetime], str]) -> str:
+    """When the message `w` waits on was sent, by `t`, and who wrote it with its stored text cut as said() does,
+    on one line."""
+    last = w.conversation.last
+    assert last is not None, "teams.chat.waiting lists only chats with one"
+    return f"{t(last.sent_at)} · " + (_said(last.sender_name, w.text) if w.text
+                                       else clean(last.sender_name) or "someone")
+
+
+def _said(name: str, text: str) -> str:
+    text = clean(text)
     if len(text) > SAID_WIDTH:
         text = text[:SAID_WIDTH] + "…"
-    return f"{clean(m.sender_name) or 'someone'}: {text}"
+    return f"{clean(name) or 'someone'}: {text}"
 
 
 def sender_name(sender: str) -> str:

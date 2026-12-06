@@ -11,6 +11,7 @@ def test_example_config_parses():
     cfg = config.load(config.Path(__file__).parent.parent / "config.example.toml")
     assert [a.name for a in cfg.accounts] == ["work"]
     assert cfg.teams.enabled is False
+    assert cfg.teams.reply_after_hours == 4
     assert cfg.rules.match("[JIRA] (OPS-7) Disk full on db01").ticket == "OPS-7"
     assert cfg.rules.match("[Jira] Updates for OPS-7: Disk full on db01").title == "Disk full on db01"
     # README's `match` example.
@@ -61,6 +62,7 @@ def test_defaults_and_derived_values(cfg):
     ("[sync]\nbackfill_days = true\n", "backfill_days: must be a whole number"),
     ("[sync]\ntimeout_s = 0\n", "timeout_s: must be more than 0"),
     ("[teams]\nenabled = 1\n", "enabled: must be true or false"),
+    ("[teams]\nreply_after_hours = 0\n", "reply_after_hours: must be more than 0"),
     ("[digest]\nstale_days = 14\nwindow_days = 14\n", "stale_days: must be less than window_days"),
     ("[digest]\nstale_days = { default = 3, Helpdesk = 20 }\n",
      "stale_days: must be less than window_days for helpdesk \\(20 against 14\\)"),

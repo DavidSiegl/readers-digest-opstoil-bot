@@ -328,7 +328,10 @@ Install with the `teams` extra (above), set `[teams] enabled = true` and
 `account`, and run `readers-digest teams-login` once: a browser window
 opens, and you log in the way Microsoft asks. The session stays in a
 Chromium profile next to the state db, used for nothing else. Later syncs
-reuse it headless and read your unread chats (not channels). When
+reuse it headless and read your unread chats (not channels). A 1:1 chat
+whose last text message is from the other person and still unanswered after
+`[teams] reply_after_hours` (4 by default) is listed under Waiting for your
+reply in Teams, whether you read it elsewhere or not. When
 Microsoft wants the password again, sync says so, and you run
 `teams-login` again, or press Log in to Teams on the window's banner or in
 the tray icon's menu, which runs it and then a sync.

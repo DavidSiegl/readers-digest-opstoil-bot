@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import NamedTuple, Self, overload
 
 from readers_digest.rules import Action, Kind, Match, Rules
-from readers_digest.teams.chat import Conversation, Message
+from readers_digest.teams.chat import Conversation, LastMessage, Message
 
 SCHEMA = """
 -- Every mail a sync read, once, by Message-ID: a mail in two folders is kept
@@ -127,15 +127,20 @@ CREATE TABLE IF NOT EXISTS run (
 
 -- Teams chats as the last read listed them (teams.chat.Conversation), and the
 -- text messages read from them (teams.chat.Message). text is NULL once
--- expired; a message still unread keeps it.
+-- expired; a message still unread keeps it. The last_ columns are
+-- Conversation.last, all NULL when it is None.
 CREATE TABLE IF NOT EXISTS teams_conversation (
-    id              TEXT PRIMARY KEY,
-    kind            TEXT NOT NULL,
-    title           TEXT NOT NULL,
-    last_message_at TEXT,
-    tenant          TEXT,
-    unread          INTEGER NOT NULL,
-    read_at         TEXT
+    id               TEXT PRIMARY KEY,
+    kind             TEXT NOT NULL,
+    title            TEXT NOT NULL,
+    last_message_at  TEXT,
+    tenant           TEXT,
+    unread           INTEGER NOT NULL,
+    read_at          TEXT,
+    last_id          TEXT,
+    last_sent_at     TEXT,
+    last_sender_name TEXT,
+    last_mine        INTEGER
 );
 CREATE TABLE IF NOT EXISTS teams_message (
     conversation_id TEXT NOT NULL,
@@ -146,6 +151,7 @@ CREATE TABLE IF NOT EXISTS teams_message (
     text            TEXT,
     mine            INTEGER NOT NULL,
     mentions_me     INTEGER NOT NULL,
+    quotes_me       INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (conversation_id, id)
 );
 
@@ -206,8 +212,9 @@ CREATE TABLE IF NOT EXISTS meta (
 # ticket: version 8 has a state spelled in another case keep its state_at.
 # Version 9 adds the snooze table, 10 the section of message and ticket, 11
 # marks a run's failure that wants a login, 12 the assignee of message and ticket,
-# 13 the calendar of message, 14 the actions of message and ticket.
-SCHEMA_VERSION = 14
+# 13 the calendar of message, 14 the actions of message and ticket, 15 a Teams
+# chat's newest text message and whether a Teams message quotes the reader.
+SCHEMA_VERSION = 15
 
 # The columns each version added to a table older than it, as (version, table,
 # column definition), for Store._add_columns. A row stored before has the
@@ -237,6 +244,13 @@ _ADDED_COLUMNS = (
     (13, "message", "calendar TEXT"),
     (14, "message", "actions TEXT"),
     (14, "ticket", "actions TEXT"),
+    # Conversation.last: None until the next sync replaces the chat list (record_teams).
+    (15, "teams_conversation", "last_id TEXT"),
+    (15, "teams_conversation", "last_sent_at TEXT"),
+    (15, "teams_conversation", "last_sender_name TEXT"),
+    (15, "teams_conversation", "last_mine INTEGER"),
+    # Not for a message stored before: it is never read again.
+    (15, "teams_message", "quotes_me INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -511,9 +525,11 @@ class Store:
                              " WHERE key NOT LIKE 'failure:%' AND key NOT LIKE 'teams:%'")
             self.con.execute("DROP INDEX message_ticket")
             self.con.execute("DROP TABLE ticket")
+        # A table the db lacks (version 1's ticket table, dropped above; the
+        # Teams tables of a db older than them) is left to SCHEMA, which makes it with every column.
+        tables = {r[0] for r in self.con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         for added, table, column in _ADDED_COLUMNS:
-            # Version 1's ticket table is dropped above, and SCHEMA makes it anew with every column.
-            if version < added and not (version == 1 and table == "ticket"):
+            if version < added and table in tables:
                 self.con.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         if version < 4:
             # A mail stored before version 4 is its own thread until a sync reads it again (record).
@@ -794,27 +810,32 @@ class Store:
             self.con.execute("DELETE FROM teams_message WHERE conversation_id NOT IN (SELECT id FROM temp.listed)")
             self.con.execute("DELETE FROM teams_conversation WHERE id NOT IN (SELECT id FROM temp.listed)")
             self.con.executemany(
-                "INSERT OR REPLACE INTO teams_conversation (id, kind, title, last_message_at, tenant, unread, read_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [(c.id, c.kind, c.title, _opt_utc(c.last_message_at), c.tenant, int(c.unread), _opt_utc(c.read_at))
+                "INSERT OR REPLACE INTO teams_conversation (id, kind, title, last_message_at, tenant, unread, read_at,"
+                " last_id, last_sent_at, last_sender_name, last_mine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(c.id, c.kind, c.title, _opt_utc(c.last_message_at), c.tenant, int(c.unread), _opt_utc(c.read_at),
+                  *((c.last.id, _utc(c.last.sent_at), c.last.sender_name, int(c.last.mine)) if c.last
+                    else (None,) * 4))
                  for c in convs],
             )
             for m in msgs:
                 new += self.con.execute(
                     "INSERT INTO teams_message (conversation_id, id, sent_at, sender_id, sender_name, text, mine,"
-                    " mentions_me) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    " mentions_me, quotes_me) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                     (m.conversation_id, m.id, _utc(m.sent_at), m.sender_id, m.sender_name, m.text, int(m.mine),
-                     int(m.mentions_me)),
+                     int(m.mentions_me), int(m.quotes_me)),
                 ).rowcount
         return new
 
     def teams(self) -> tuple[list[Conversation], list[Message]]:
         """The stored chat list, and every stored message, oldest first. An expired message's text is ""."""
         convs = [Conversation(r["id"], r["kind"], r["title"], _dt(r["last_message_at"]), r["tenant"],
-                              bool(r["unread"]), _dt(r["read_at"]))
+                              bool(r["unread"]), _dt(r["read_at"]),
+                              None if r["last_id"] is None else
+                              LastMessage(r["last_id"], _dt(r["last_sent_at"]), r["last_sender_name"],
+                                          bool(r["last_mine"])))
                  for r in self.con.execute("SELECT * FROM teams_conversation ORDER BY id")]
         msgs = [Message(r["conversation_id"], r["id"], _dt(r["sent_at"]), r["sender_id"], r["sender_name"],
-                        r["text"] or "", bool(r["mine"]), bool(r["mentions_me"]))
+                        r["text"] or "", bool(r["mine"]), bool(r["mentions_me"]), bool(r["quotes_me"]))
                 for r in self.con.execute("SELECT * FROM teams_message ORDER BY sent_at, id")]
         return convs, msgs
 

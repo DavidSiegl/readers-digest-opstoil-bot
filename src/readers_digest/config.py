@@ -166,6 +166,9 @@ class TeamsSettings:
     # Chromium's locale and timezone; None leaves Chromium's defaults.
     locale: str | None = None
     timezone: str | None = None
+    # Hours after which a 1:1 chat whose newest message, from the other person, has no answer is listed as waiting
+    # for the reader's reply (teams.chat.waiting); more than 0.
+    reply_after_hours: float = 4.0
 
 
 @dataclass(frozen=True)
@@ -337,6 +340,7 @@ def _teams(t: "_Table") -> TeamsSettings:
         proxy=t.opt_string("proxy"),
         locale=t.opt_string("locale"),
         timezone=t.opt_string("timezone"),
+        reply_after_hours=t.number("reply_after_hours", TeamsSettings.reply_after_hours),
     )
     t.done()
     return s

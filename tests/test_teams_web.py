@@ -26,6 +26,7 @@ def web(monkeypatch):
     except ImportError:
         fake = types.ModuleType("playwright.sync_api")
         fake.Error = type("Error", (Exception,), {})
+        fake.TimeoutError = type("TimeoutError", (fake.Error,), {})
         fake.BrowserContext = fake.Page = object
         fake.sync_playwright = None
         monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
@@ -47,7 +48,7 @@ def web(monkeypatch):
 def failing_sync(web, store, tmp_path, monkeypatch, login, error=None) -> bool:
     """Run commands.sync with Teams last logged in at `login` and a read that raises `error`; does the failure
     it records want a login?"""
-    def read(db, settings, known):
+    def read(db, settings, known, before):
         raise error
 
     monkeypatch.setattr(web, "last_login", lambda db: login)
@@ -131,6 +132,82 @@ def test_the_reader_lets_only_reads_through_to_the_chat_service(web):
     assert done == [("GET", "continue"), ("HEAD", "continue"), ("OPTIONS", "continue"), ("PUT", "abort"),
                     ("POST", "abort")]
     assert re.match(web.CHATSVC, CHATS)
+
+
+class Service:
+    """A browser context whose requests get `replies` in turn, each a (status, JSON) pair or an exception to raise,
+    and record their URLs."""
+
+    def __init__(self, *replies):
+        self.replies, self.urls = list(replies), []
+        self.request = self
+
+    def get(self, url, headers, timeout):
+        self.urls.append(url)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        code, body = reply
+        return ns(ok=code == 200, status=code, json=lambda: body)
+
+
+def text(mid, sender="8:orgid:bob", kind="Text", when="2026-11-05T10:00:00Z", **kw) -> dict:
+    """A message of a page of messages, as the chat service sends it."""
+    return {"id": mid, "messagetype": kind, "content": "hi", "from": f"https://x/contacts/{sender}",
+            "imdisplayname": "Bob", "originalarrivaltime": when, **kw}
+
+
+def test_the_newest_text_message_of_a_chat_is_looked_for_in_one_short_page(web):
+    from readers_digest.teams.chat import Conversation, LastMessage
+    c, me = Conversation("19:a@x", "1:1", "", at(5)), "8:orgid:me"
+    ctx = Service((200, {"messages": [text("10", kind="Event/Call", when="2026-11-05T11:00:00Z"),
+                                      text("11", properties={"deletetime": "1"}), text("9")]}),
+                  (200, {"messages": [text("12", kind="Event/Call")]}), (500, None), (200, []),
+                  web.PlaywrightTimeout("Timeout 30000ms exceeded"), web.PlaywrightError("Target closed"))
+    assert web._last(ctx, "https://chats", {}, c, me) == LastMessage("9", at(5), "Bob", False)
+    assert ctx.urls[0].startswith("https://chats/users/ME/conversations/19%3Aa%40x/messages?") \
+        and ctx.urls[0].endswith(f"&pageSize={web.LAST_PAGE_SIZE}")
+    assert web._last(ctx, "https://chats", {}, c, me) is None
+    with pytest.raises(web.TeamsError, match="500"):
+        web._last(ctx, "https://chats", {}, c, me)
+    with pytest.raises(web.TeamsError, match="not an object"):
+        web._last(ctx, "https://chats", {}, c, me)
+    with pytest.raises(web.TeamsError, match="did not answer: Timeout"):
+        web._last(ctx, "https://chats", {}, c, me)
+    # A closed browser fails the whole read, not one chat.
+    with pytest.raises(web.PlaywrightError, match="Target closed"):
+        web._last(ctx, "https://chats", {}, c, me)
+
+
+def test_a_1to1_chats_newest_text_comes_from_this_read_then_from_before_then_from_the_chat_service(web):
+    from readers_digest.teams.chat import Conversation, LastMessage, Message
+    stored, now, me = LastMessage("1", at(4), "Bob", False), at(6), "8:orgid:me"
+    listed = Conversation("l", "1:1", "", at(5), last=LastMessage("2", at(5), "Bob", False))
+    a = Conversation("a", "1:1", "", at(5))
+    ctx, skipped = Service((200, {"messages": [text("9")]}), (500, None), (200, {"messages": []})), []
+
+    def with_last(c, fetched=(), before=None):
+        return web._with_last(ctx, "https://chats", {}, c, me, now, list(fetched), before, skipped)
+
+    # Named by the chat list, or not a 1:1 chat: as it is.
+    for c in (listed, Conversation("g", "group", "", at(5))):
+        assert with_last(c) is c
+    # Fetched by this read: the newest of those, asked of no one.
+    fetched = [Message("a", "7", at(5, 9), "8:orgid:bob", "Bob", "hi", False, False),
+               Message("a", "8", at(5, 11), me, "Me", "ok", True, False)]
+    assert with_last(a, fetched).last == LastMessage("8", at(5, 11), "Me", True)
+    # Stored, and the chat has had no message since; or too old, or with no time, to ask about.
+    assert with_last(a, before=Conversation("a", "1:1", "", at(5), last=stored)).last == stored
+    assert with_last(Conversation("o", "1:1", "", now - web.timedelta(days=31))).last is None
+    assert with_last(Conversation("q", "1:1", "", None)).last is None
+    assert ctx.urls == []
+    # A message since what was stored: asked; a failed ask keeps what was stored.
+    before = Conversation("a", "1:1", "", at(4), last=stored)
+    assert with_last(a, before=before).last == LastMessage("9", at(5), "Bob", False)
+    assert with_last(a, before=before).last == stored
+    # No text among the newest messages asked for: what was stored stays.
+    assert with_last(a, before=before).last == stored
+    assert skipped == ["1:1 a, its newest text message: the chat service answered 500"]
 
 
 def test_after_the_web_tests_web_is_as_before():

@@ -110,6 +110,28 @@ Features a fuller version could have; none is started.
   paths. The README says only what is enforced.
   Closed by blocking every non-GET to Teams hosts except what sign-in and
   token refresh need, found with `teams-probe` against a real tenant.
+- **Two Teams shapes are read unchecked against a real tenant.**
+  `teams/chat.last_message` takes a chat's newest text message from the
+  chat list's `lastMessage` (`messageType`, `from`, `imDisplayName`,
+  `composeTime`, `properties.deletetime`) (teams/01), and `chat._quoted`
+  finds a reply quoting the reader by a
+  `<blockquote itemtype="http://schema.skype.com/Reply">` holding
+  `itemprop="mri"` (teams/02), both as the Teams web client is known to
+  send them; no `teams-probe` or stored message of a real tenant has
+  confirmed either. When the list's newest message is not a text, or names
+  no sender, `web._with_last` asks the chat service for the chat's newest
+  `LAST_PAGE_SIZE` (20) messages, for a 1:1 chat active in the last
+  `LAST_SENDER_DAYS` (30) days that has had a message since the last sync
+  or has no text stored.
+  Closed by checking both with teams/04's probe and a stored quoted reply,
+  and dropping the fallback if the list carries the sender.
+- **A chat waiting longer than 30 days can go unlisted.** Review 01 F7:
+  "With LAST_SENDER_DAYS = 30, a `window_days` above 30 lists no chat past
+  30 days on the fallback path." A chat whose newest text was stored
+  before keeps it, so only a chat first seen, or last asked about, more
+  than 30 days ago is missed, and one first seen with its text followed by
+  20 messages of other types. Closed by the list naming the newest text (above), or by
+  bounding the lookup by `[digest] window_days` instead of a constant.
 - **A ticket's state cannot come from a header.** Rules read Subject,
   From and the start of the body, but no other header, so Bugzilla's and
   Redmine's tickets, whose state is in `X-Bugzilla-Status` and

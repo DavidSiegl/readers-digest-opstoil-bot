@@ -38,7 +38,8 @@ def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
     if web.last_login(db) is None:
         return failed("no Teams login yet: run readers-digest teams-login", error_wants_login=True)
     try:
-        convs, msgs, skipped = web.read(db, settings, store.teams_latest())
+        stored, _ = store.teams()
+        convs, msgs, skipped = web.read(db, settings, store.teams_latest(), {c.id: c for c in stored})
     except web.NotLoggedIn as e:
         return failed(failure_line(e), error_wants_login=True)
     except (web.TeamsError, web.PlaywrightError, OSError) as e:  # OSError: the profile directory

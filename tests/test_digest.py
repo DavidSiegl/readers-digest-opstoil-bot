@@ -17,6 +17,7 @@ from readers_digest.digest import (
     threads,
 )
 from readers_digest.store import Source, Store, Tag, Ticket
+from readers_digest.teams.chat import Conversation, LastMessage, Message
 
 
 def ids(tickets):
@@ -309,6 +310,28 @@ def test_format_digest_renders_every_section(store):
     # No invites, no Today: the digest does not claim a free day.
     assert "## Today" not in text
     assert text.endswith("\n")
+
+
+def test_a_read_unanswered_1to1_chat_waits_for_a_reply_until_answered(store):
+    cfg = make_config("[teams]\nenabled = true\nreply_after_hours = 4\n")
+    store.mark_ok(Source.TEAMS, at(4))
+
+    def waiting_lines(last_id: str, mine: bool = False, hour: int = 5) -> list[str]:
+        sent = at(4, hour)
+        # A call after the text: last_message_at is later, and changes nothing.
+        last = LastMessage(last_id, sent, "Me" if mine else "Bob", mine)
+        store.record_teams([Conversation("19:a@x", "1:1", "", at(4, 9), None, False, None, last)],
+                           [Message("19:a@x", "1", sent, "8:orgid:bob", "Bob", "Can you  check\nthis?", False, False)])
+        text = format_digest(collect(store, cfg, at(3), at(4)), UTC).split("## Waiting for your reply in Teams")[1]
+        return text.split("\n\n")[1].splitlines()
+
+    assert waiting_lines("1") == [
+        "- [Bob](<https://teams.microsoft.com/l/chat/19%3Aa%40x/conversations>) · 2026-11-04 05:00 · Bob: Can you "
+        "check this?"]
+    assert waiting_lines("2") == [
+        "- [Bob](<https://teams.microsoft.com/l/chat/19%3Aa%40x/conversations>) · 2026-11-04 05:00 · Bob"]
+    assert waiting_lines("1", hour=7) == ["None."]
+    assert waiting_lines("3", mine=True) == ["None."]
 
 
 def test_today_lists_the_days_meetings_first_in_time_order_and_a_cancelled_one_is_gone(store, cfg):
