@@ -165,9 +165,7 @@ def _activity(m, me: str, names: dict[str, Channel], tenant: str | None, before:
     act = _object(props.get("activity"))
     if not _someone_elses_channel_post(act, me):
         return None
-    kind, channel_id, message_id = KINDS[act["activityType"]], act["sourceThreadId"], _id(act["sourceMessageId"])
-    if kind == "mention" and _str(act.get("activitySubtype")) not in PERSONAL:
-        kind = GROUP_MENTION
+    channel_id, message_id = act["sourceThreadId"], _id(act["sourceMessageId"])
     arrived = _ms(m.get("version")) or _ms(m.get("id"))
     if before is not None and arrived is not None and arrived <= before:
         return None
@@ -176,7 +174,7 @@ def _activity(m, me: str, names: dict[str, Channel], tenant: str | None, before:
         return None
     named = names.get(channel_id)
     return Activity(
-        _id(act.get("activityId")) or message_id, kind, channel_id, message_id,
+        _id(act.get("activityId")) or message_id, _kind(act), channel_id, message_id,
         _id(act.get("sourceReplyChainId")) or message_id, at, _str(act.get("sourceUserImDisplayName")).strip(),
         _preview(act.get("messagePreview")), named.name if named else _str(act.get("sourceThreadTopic")),
         named.team if named else "", named.group_id if named else "", tenant)
@@ -192,6 +190,12 @@ def _someone_elses_channel_post(act: dict, me: str) -> bool:
         and bool(_id(act.get("sourceMessageId"))) and act.get("sourceUserId") != me \
         and act.get("messagePreviewTemplateOption") != "deleted" \
         and (act.get("sourceThreadType") in CHANNEL_TYPES or channel_id.endswith(CHANNEL_SUFFIX))
+
+
+def _kind(act: dict) -> str:
+    """The Activity.kind of `act`, an activity _someone_elses_channel_post() accepted (see KINDS)."""
+    kind = KINDS[act["activityType"]]
+    return GROUP_MENTION if kind == "mention" and _str(act.get("activitySubtype")) not in PERSONAL else kind
 
 
 def threads(acts: list[Activity]) -> list[ChannelThread]:
