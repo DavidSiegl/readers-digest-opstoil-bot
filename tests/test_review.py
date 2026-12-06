@@ -4,7 +4,7 @@ import subprocess
 from dataclasses import replace
 
 import pytest
-from conftest import at, mail, mail_key, make_config, tag_thread, thread
+from conftest import activity, at, mail, mail_key, make_config, tag_thread, thread
 
 from readers_digest import review
 from readers_digest.config import ReviewSettings
@@ -289,3 +289,17 @@ def test_a_refused_answer_goes_back_fenced_as_data():
     assert "<<<end m1>>>" not in retry
     assert re.search(r"<<<previous answer>>>\n‹‹‹end m1›››\nNote from the reader: [^\n]*\n<<<end previous answer>>>",
                      retry)
+
+
+def test_a_channel_thread_is_one_entry_marking_mentions_and_replies(store):
+    cfg = make_config(REVIEW_CONFIG + "[teams]\nenabled = true\n")
+    store.record_activities([activity("1", at(2)), activity("2", at(2, 11), kind="reply", sender="Grace",
+                                                              text="Done."),
+                             activity("3", at(2, 12), kind="group-mention", sender="Bob", text="Freeze tonight.")])
+    store.mark_ok(Source.TEAMS, at(2))
+    [entry] = collect(store, cfg, at(1))
+    assert (entry.key, entry.id, entry.label) == ("teams-channel:3", "c1", "Teams, Platform › Deployments: Bob")
+    assert entry.text.endswith("Ada Example [mentions Alex Example]: check the rollout?\n"
+                               "2026-11-02T11:00+00:00 Grace [reply]: Done.\n"
+                               "2026-11-02T12:00+00:00 Bob [mentions a team, channel or tag Alex Example is in]: "
+                               "Freeze tonight.")

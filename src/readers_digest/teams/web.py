@@ -1,4 +1,7 @@
-"""Teams chats, read through a Chromium profile of the tool's own; channels are not read. Needs the `teams` extra.
+"""Teams chats, and the channel posts the activity feed names, read through a Chromium profile of the tool's own.
+
+Needs the `teams` extra. Channels are not read one by one: only the posts
+the feed says mention the reader or reply in a thread of theirs.
 
 The profile lives next to the state db and is used for nothing but Teams:
 the reader's own browser profile is never touched, and Playwright drives
@@ -34,7 +37,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from readers_digest import write_private
 from readers_digest.config import TeamsSettings
-from readers_digest.teams import chat
+from readers_digest.teams import channel, chat
+from readers_digest.teams.channel import Activity
 from readers_digest.teams.chat import Conversation, Message
 from readers_digest.teams.shape import READS, Recording
 
@@ -65,6 +69,8 @@ MAX_PAGES = 5
 LAST_SENDER_DAYS = 30
 LAST_PAGE_SIZE = 20
 REQUEST_TIMEOUT_MS = 30_000
+# Pages of the activity feed read, newest first; its unread items are recent ones.
+FEED_PAGES = 3
 # The view the client asks for, which includes the messages' properties (mentions among them).
 MESSAGES_VIEW = "msnp24Equivalent|supportsMessageProperties"
 # The client's list of chats and teams with their channels.
@@ -191,8 +197,10 @@ def _open(ctx: BrowserContext, settings: TeamsSettings, seen: Callable[[], bool]
 
 
 def read(db: Path, settings: TeamsSettings, known: dict[str, datetime] | None = None,
-         before: dict[str, Conversation] | None = None) -> tuple[list[Conversation], list[Message], list[str]]:
-    """Every chat the reader is in, the messages of the unread ones, and one line per chat that could not be read.
+         before: dict[str, Conversation] | None = None, seen: dict[str, Activity] | None = None
+         ) -> tuple[list[Conversation], list[Message], list[Activity] | None, list[str]]:
+    """Every chat the reader is in, the messages of the unread ones, the unread channel activities the activity
+    feed names, and one line per chat (or the feed, or a post) that could not be read.
 
     Only conversations Teams marks unread are fetched, from the reader's
     read position on; without one, as far back as MAX_PAGES reach. `known`
@@ -203,8 +211,17 @@ def read(db: Path, settings: TeamsSettings, known: dict[str, datetime] | None = 
     taken from there, or asked of the chat service (_with_last). The
     requests go out with the headers the client itself sent to the chat
     service (its access token among them), in the profile's own
-    session. Raises TeamsError (NotLoggedIn among them), PlaywrightError, or
-    OSError when the profile directory cannot be made.
+    session.
+
+    The activities are None when the feed could not be read (a line says
+    why), not a claim that nothing is unread. Each one's post is fetched
+    whole once: one in `seen`, the activities as last stored by id, keeps
+    the text it has there if that is whole (Activity.whole). A post that
+    cannot be fetched keeps the feed's preview, with a line saying so, and
+    is tried again on the next read.
+
+    Raises TeamsError (NotLoggedIn among them), PlaywrightError, or OSError
+    when the profile directory cannot be made.
     """
     cap: dict = {}
 
@@ -225,13 +242,17 @@ def read(db: Path, settings: TeamsSettings, known: dict[str, datetime] | None = 
         ctx.on("request", on_request)
         ctx.on("response", on_response)
         _open(ctx, settings, lambda: "headers" in cap and "me" in cap)
-        me = chat.my_mri(_object_id(cap["headers"]["authorization"]))
+        oid, tenant = _reader(cap["headers"]["authorization"])
+        me = chat.my_mri(oid)
         now = datetime.now(UTC)
         try:
             convs = chat.conversations(cap["me"], me, now)
         except ValueError as e:
             raise TeamsError(str(e)) from e
-        return _fetch(ctx, cap["base"], cap["headers"], convs, me, now, known or {}, before or {})
+        convs, msgs, skipped = _fetch(ctx, cap["base"], cap["headers"], convs, me, now, known or {}, before or {})
+        acts = _activities(ctx, cap["base"], cap["headers"], me, channel.channels(cap["me"]), tenant, seen or {},
+                           skipped)
+        return convs, msgs, acts, skipped
 
 
 def _fetch(ctx: BrowserContext, base: str, headers: dict, convs: list[Conversation], me: str, now: datetime,
@@ -308,6 +329,48 @@ def _last(ctx: BrowserContext, base: str, headers: dict, c: Conversation, me: st
         raise TeamsError(str(e)) from e
 
 
+def _activities(ctx: BrowserContext, base: str, headers: dict, me: str, names: dict[str, channel.Channel],
+                tenant: str | None, seen: dict[str, Activity], skipped: list[str]) -> list[Activity] | None:
+    """The unread channel activities of the feed, with their posts' text, as read() describes; None, with a line in
+    `skipped`, when the feed cannot be read."""
+    feed = f"{base}/users/ME/conversations/{quote(channel.FEED, safe='')}"
+    url = f"{feed}/messages?view={quote(MESSAGES_VIEW, safe='')}&pageSize={PAGE_SIZE}&startTime=1"
+    acts: list[Activity] = []
+    try:
+        before = channel.read_before(_get(ctx, feed, headers))
+        for _ in range(FEED_PAGES):
+            page = _get(ctx, url, headers)
+            acts += channel.activities(page, me, names, tenant, before)
+            # A short page is the feed's last, and one reaching back past Mark
+            # all as read has nothing unread behind it.
+            url, oldest = chat.backward_link(page), channel.oldest(page)
+            if len(page.get("messages") or []) < PAGE_SIZE or (before and oldest and oldest <= before) \
+                    or not url.startswith(base + "/"):
+                break
+    except (TeamsError, ValueError) as e:
+        skipped.append(f"the activity feed: {e}")
+        return None
+    return [_with_text(ctx, base, headers, a, me, seen.get(a.id), skipped) for a in acts]
+
+
+def _with_text(ctx: BrowserContext, base: str, headers: dict, a: Activity, me: str, seen: Activity | None,
+               skipped: list[str]) -> Activity:
+    """`a` with its post's whole text (Activity.whole): `seen`'s when that is whole, else fetched; the preview,
+    not whole, when the post cannot be fetched (a line in `skipped`), so the next read tries again."""
+    if seen is not None and seen.whole:
+        return replace(a, text=seen.text, whole=True)
+    url = f"{base}/users/ME/conversations/{quote(a.channel_id, safe='')}/messages/{quote(a.message_id, safe='')}"
+    try:
+        m = chat.message(a.channel_id, _get(ctx, url, headers), me)
+    except (AttributeError, TypeError) as e:
+        skipped.append(f"the post {a.message_id} in {channel.place(a)}: an unexpected field: {e}")
+        return a
+    except TeamsError as e:
+        skipped.append(f"the post {a.message_id} in {channel.place(a)}: {e}")
+        return a
+    return replace(a, text=m.text if m is not None else a.text, whole=True)
+
+
 def _messages_url(base: str, c: Conversation, page_size: int) -> str:
     """The first page, newest first, of the messages of `c` on the chat service at `base`."""
     return (f"{base}/users/ME/conversations/{quote(c.id, safe='')}/messages?view={quote(MESSAGES_VIEW, safe='')}"
@@ -352,13 +415,17 @@ def _read_only(route) -> None:
         route.abort()
 
 
-def _object_id(authorization: str) -> str:
-    """The reader's object id, from the access token's claims; read locally, the token is not checked here."""
+def _reader(authorization: str) -> tuple[str, str | None]:
+    """The reader's object id and their tenant (None when the token names none), from the access token's claims;
+    read locally, the token is not checked here. Raises TeamsError when the token names no user."""
     try:
         payload = authorization.split()[-1].split(".")[1]
-        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["oid"]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        oid = claims["oid"]
     except (IndexError, ValueError, KeyError, TypeError) as e:
         raise TeamsError(f"the client's token names no user ({type(e).__name__})") from e
+    tid = claims.get("tid")
+    return oid, tid if isinstance(tid, str) and tid else None
 
 
 def _text(page: Page) -> str:

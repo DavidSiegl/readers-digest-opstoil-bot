@@ -169,3 +169,166 @@ def test_a_rule_cannot_fix_a_value_its_body_pattern_reads(group, fixed):
     # A mail whose body says nothing would set the fixed value, undoing what an earlier body said.
     with pytest.raises(ValueError, match=f"fixed {group}"):
         Rules([rule(body=re.compile(rf"(?P<{group}>x)"), **fixed)])
+
+
+# Notification mails of the trackers config.example.toml has rules for, as
+# (sender, subject, start of the text part), each with what its rule must read:
+# (rule, tracker, ticket, title, state, category, url). Reconstructed from
+# upstream templates and public archives, names and numbers replaced; the
+# research note docs/research/tracker-notification-mails.md says where each
+# comes from (G1… GitHub, L1… GitLab, D1… Jira Data Center, C1… Jira Cloud).
+_GH_URL = "https://github.com/acme/web/issues/"
+_GH_FOOT = "\n\n-- \nReply to this email directly or view it on GitHub:\nhttps://github.com/acme/web/issues/12\n"
+_GL_FOOT = "\n\n-- \nReply to this email directly or view it on GitLab: https://gitlab.example.com/acme/web/-/issues/12\n"
+_DC_QUOTE = ("\n\n> Disk full on db01\n> -----------------\n>\n>                 Key: OPS-1234\n"
+             ">                 URL: https://jira.example.com/browse/OPS-1234\n>             Project: ACME Operations\n"
+             ">          Issue Type: Incident\n>            Reporter: alice\n>            Assignee: bob\n")
+_DC_TAB = ("\n\n     [ https://jira.example.com/browse/OPS-1234"
+           "?page=com.atlassian.jira.plugin.system.issuetabpanels:all-tabpanel ]\n\n")
+_DC_URL = "https://jira.example.com/browse/OPS-1234"
+_CLOUD_URL = "https://acme.atlassian.net/browse/OPS-1234"
+
+
+def _cloud(actor: str, verb: str, change: str) -> str:
+    """A Jira Cloud batched text part for OPS-1234, `change` being its line after the actor and time."""
+    link = "( https://acme.atlassian.net/browse/OPS-1234?atlOrigin=eyJp )"
+    return (f"{actor} *{verb}*. ACME Operations/OPS-1234 Disk full on db01 " + "‌\xa0" * 100 + "‌\n\n"
+            f"{actor} *{verb}*.\n\nACME Operations ( https://acme.atlassian.net/browse/OPS?atlOrigin=eyJp )\n\n/\n\n"
+            f"OPS-1234 {link}\n\nDisk full on db01 {link}\n{actor} 10:05\xa0AM\xa0CET{change}\n\nView issue {link}\n")
+
+
+TRACKER_MAILS = {
+    "G1 issue opened": (
+        "alice <notifications@github.com>", "[acme/web] Login broken on Safari (Issue #12)",
+        "alice created an issue (acme/web#12)\n\nThe login button does nothing on Safari 18." + _GH_FOOT,
+        ("github", "github", "12", "Login broken on Safari", None, "acme/web", _GH_URL + "12")),
+    "G2 comment": (
+        "Bob Builder <notifications@github.com>", "Re: [acme/web] Login broken on Safari (Issue #12)",
+        "bob left a comment (acme/web#12)\n\nReproduced on 18.1 as well." + _GH_FOOT,
+        ("github", "github", "12", "Login broken on Safari", None, "acme/web", _GH_URL + "12")),
+    "G3 closed": (
+        "alice <notifications@github.com>", "Re: [acme/web] Login broken on Safari (Issue #12)",
+        "Closed #12 as completed." + _GH_FOOT,
+        ("github", "github", "12", "Login broken on Safari", "Closed", "acme/web", _GH_URL + "12")),
+    "G3b closed as not planned": (
+        "alice <notifications@github.com>", "Re: [acme/web] Login broken on Safari (Issue #12)",
+        "Closed #12 as not planned." + _GH_FOOT,
+        ("github", "github", "12", "Login broken on Safari", "Closed", "acme/web", _GH_URL + "12")),
+    "G4 reopened": (
+        "Bob Builder <notifications@github.com>", "Re: [acme/web] Login broken on Safari (Issue #12)",
+        "Reopened #12." + _GH_FOOT,
+        ("github", "github", "12", "Login broken on Safari", "Reopened", "acme/web", _GH_URL + "12")),
+    "G5 PR merged": (
+        "alice <notifications@github.com>", "Re: [acme/web] Fix Safari login (PR #34)",
+        "Merged #34 into main." + _GH_FOOT,
+        ("github", "github", "34", "Fix Safari login", "Merged", "acme/web", _GH_URL + "34")),
+    "G5b PR opened, its description starting like an event": (
+        "alice <notifications@github.com>", "[acme/web] Fix Safari login (PR #34)",
+        "Merged #33 first, then this.\n\nYou can view, comment on, or merge this pull request online at:" + _GH_FOOT,
+        ("github", "github", "34", "Fix Safari login", None, "acme/web", _GH_URL + "34")),
+    "G6 thread from before Issue/PR in subjects": (
+        "annevk <notifications@github.com>", "Re: [acme/web] Is `long?` an integer type? (#670)",
+        "Closed #670 as completed via #1624." + _GH_FOOT,
+        ("github", "github", "670", "Is `long?` an integer type?", "Closed", "acme/web", _GH_URL + "670")),
+    "L1 issue created": (
+        "Alice Smith (@alice) <gitlab@gitlab.example.com>", "Web | Login broken on Safari (#12)",
+        "\n\nIssue created by Alice Smith: https://gitlab.example.com/acme/web/-/issues/12\n\nAssignee: Bob Builder\n\n"
+        "The login button does nothing on Safari 18." + _GL_FOOT,
+        ("gitlab", "gitlab", "#12", "Login broken on Safari", None, "Web", None)),
+    "L2 comment": (
+        "Bob Builder (@bob) <gitlab@gitlab.example.com>", "Re: Web | Login broken on Safari (#12)",
+        "\n\nBob Builder commented: https://gitlab.example.com/acme/web/-/issues/12#note_123456\n\n"
+        "[Private project]\n\nReproduced on 18.1 as well." + _GL_FOOT,
+        ("gitlab", "gitlab", "#12", "Login broken on Safari", None, "Web", None)),
+    "L3 issue closed": (
+        "Alice Smith (@alice) <gitlab@gitlab.example.com>", "Re: Web | Login broken on Safari (#12)",
+        "\n\nIssue was closed by Alice Smith\n\nIssue #12: https://gitlab.example.com/acme/web/-/issues/12" + _GL_FOOT,
+        ("gitlab", "gitlab", "#12", "Login broken on Safari", "closed", "Web", None)),
+    "L4 issue reopened": (
+        "Bob Builder (@bob) <gitlab@gitlab.example.com>", "Re: Web | Login broken on Safari (#12)",
+        "\n\nIssue was reopened by Bob Builder\n\nIssue 12: https://gitlab.example.com/acme/web/-/issues/12" + _GL_FOOT,
+        ("gitlab", "gitlab", "#12", "Login broken on Safari", "reopened", "Web", None)),
+    "L5 MR merged, gitlab.com": (
+        "Alice Smith (@alice) <gitlab@mg.gitlab.com>", "Re: Web | Fix Safari login (!34)",
+        "\n\nMerge request !34 was merged\n\nMerge request URL: https://gitlab.com/acme/web/-/merge_requests/34\n\n"
+        "Branches: fix-safari-login to main\n\nAuthor: Alice Smith\nAssignee: Bob Builder" + _GL_FOOT,
+        ("gitlab", "gitlab", "!34", "Fix Safari login", "merged", "Web", None)),
+    "L6 MR closed": (
+        "Alice Smith (@alice) <gitlab@mg.gitlab.com>", "Re: Web | Fix Safari login (!34)",
+        "\n\nMerge request !34 was closed by Alice Smith" + _GL_FOOT,
+        ("gitlab", "gitlab", "!34", "Fix Safari login", "closed", "Web", None)),
+    "D1 created": (
+        '"alice (Jira)" <jira@jira.example.com>', "[JIRA] (OPS-1234) Disk full on db01",
+        "alice created OPS-1234:\n-----------------------\n\n             Summary: Disk full on db01\n"
+        "                 Key: OPS-1234\n             Project: ACME Operations\n            Assignee: bob\n\n\n"
+        "/var on db01 is at 100 %.\n\n\n\n--\nThis message was sent by Atlassian Jira\n(v9.12.2#912002)",
+        ("jira", "jira", "OPS-1234", "Disk full on db01", None, "OPS", _DC_URL)),
+    "D2 commented": (
+        '"bob (Jira)" <jira@jira.example.com>', "[JIRA] (OPS-1234) Disk full on db01",
+        _DC_TAB + "bob commented on OPS-1234:\n-------------------------\n\n"
+        "Old logs removed, the disk closed OPS-1234.\nStatus: Done" + _DC_QUOTE,
+        ("jira", "jira", "OPS-1234", "Disk full on db01", None, "OPS", _DC_URL)),
+    "D3 resolved": (
+        '"bob (Jira)" <jira@jira.example.com>', "[JIRA] (OPS-1234) Disk full on db01",
+        _DC_TAB + "bob resolved OPS-1234.\n----------------------\n    Resolution: Done" + _DC_QUOTE,
+        ("jira", "jira", "OPS-1234", "Disk full on db01", "resolved", "OPS", _DC_URL)),
+    "D4 status through an Updated event": (
+        '"bob (Jira)" <jira@jira.example.com>', "[JIRA] (OPS-1234) Disk full on db01",
+        _DC_TAB + "bob updated OPS-1234:\n---------------------\n    Resolution: Done\n"
+        "        Status: Done  (was: In Progress)" + _DC_QUOTE,
+        ("jira", "jira", "OPS-1234", "Disk full on db01", "Done", "OPS", _DC_URL)),
+    "D5 reopened": (
+        '"alice (Jira)" <jira@jira.example.com>', "[JIRA] (OPS-1234) Disk full on db01",
+        _DC_TAB + "alice reopened OPS-1234:\n------------------------\n\nFull again this morning." + _DC_QUOTE,
+        ("jira", "jira", "OPS-1234", "Disk full on db01", "reopened", "OPS", _DC_URL)),
+    "D6 batched": (
+        '"Jira" <jira@jira.example.com>', "[JIRA] Updates for OPS-1234: Disk full on db01",
+        "ACME Operations / OPS-1234 [Done]\n\nDisk full on db01\n\n" + "=" * 40,
+        ("jira-batched", "jira", "OPS-1234", "Disk full on db01", "Done", "OPS", _DC_URL)),
+    "C1 commented": (
+        '"bob (Jira)" <jira@acme.atlassian.net>', "[JIRA] (OPS-1234) Disk full on db01",
+        _cloud("bob", "added 1 new comment", "\n\nOld logs removed, Status: In Progress Done"),
+        ("jira-cloud", "jira-cloud", "OPS-1234", "Disk full on db01", None, "OPS", _CLOUD_URL)),
+    "C2 status to Done": (
+        '"bob (Jira)" <jira@acme.atlassian.net>', "[JIRA] (OPS-1234) Disk full on db01",
+        _cloud("bob", "made 2 updates", " Resolution: Done Status: In Progress Done"),
+        ("jira-cloud", "jira-cloud", "OPS-1234", "Disk full on db01", "Done", "OPS", _CLOUD_URL)),
+    "C3 reopened": (
+        '"alice (Jira)" <jira@acme.atlassian.net>', "[JIRA] (OPS-1234) Disk full on db01",
+        _cloud("alice", "made 1 update", " Status: Done To Do"),
+        ("jira-cloud", "jira-cloud", "OPS-1234", "Disk full on db01", "To Do", "OPS", _CLOUD_URL)),
+    "C4 created": (
+        '"alice (Jira)" <jira@acme.atlassian.net>', "[JIRA] (OPS-1234) Disk full on db01",
+        "alice ( https://acme.atlassian.net/secure/ViewProfile.jspa?accountId=5b10 ) *created* an issue\n\n"
+        "ACME Operations ( https://acme.atlassian.net/browse/OPS ) / Incident OPS-1234 Disk full on db01\n\n"
+        "Issue Type: Incident Assignee: bob Created: 06/Dec/2026 09:43 AM Priority: High Reporter: alice\n\n"
+        "/var on db01 is at 100 %.",
+        ("jira-cloud", "jira-cloud", "OPS-1234", "Disk full on db01", None, "OPS", _CLOUD_URL)),
+    "C5 single-event resolve, 2023": (
+        '"Sanne (Jira)" <jira@acme.atlassian.net>', "[JIRA] (OPS-1234) Disk full on db01",
+        "Sanne ( https://acme.atlassian.net/secure/ViewProfile.jspa?accountId=5b10 ) *resolved* as *Fixed*\n\n"
+        "ACME Operations ( … ) / Task ( … ) OPS-1234 ( … ) Disk full on db01 ( … )\n\n"
+        "Change By: Sanne ( … ) Resolution: Fixed Status: Selected for Development Resolved",
+        ("jira-cloud", "jira-cloud", "OPS-1234", "Disk full on db01", "Resolved", "OPS", _CLOUD_URL)),
+}
+
+
+@pytest.fixture(scope="module")
+def example():
+    from readers_digest import config
+    return config.load(config.Path(__file__).parent.parent / "config.example.toml")
+
+
+@pytest.mark.parametrize("sample", TRACKER_MAILS)
+def test_the_example_configs_rules_read_each_trackers_notification_mail(example, sample):
+    from readers_digest.imap import head
+    sender, subject, text, want = TRACKER_MAILS[sample]
+    m = example.rules.match(subject, sender, head(text))
+    assert (m.rule, m.tracker, m.ticket, m.title, m.state, m.category, m.url) == want
+
+
+def test_the_states_the_example_rules_read_for_done_count_as_closed_and_the_others_as_open(example):
+    done = {"G3 closed", "G3b closed as not planned", "G5 PR merged", "G6 thread from before Issue/PR in subjects",
+            "L3 issue closed", "L5 MR merged, gitlab.com", "L6 MR closed", "D3 resolved",
+            "D4 status through an Updated event", "D6 batched", "C2 status to Done", "C5 single-event resolve, 2023"}
+    assert {sample for sample, (*_, want) in TRACKER_MAILS.items() if example.digest.is_closed(want[4])} == done

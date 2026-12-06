@@ -17,7 +17,7 @@
 
 # A Reader's Digest Opstoil Bot
 
-A daily digest of your open tickets, new mail and unread Teams chats,
+A daily digest of your open tickets, new mail and unread Teams chats and channel mentions,
 triaged by a language model of your choice, and read without changing a
 thing in your mailbox.
 
@@ -222,7 +222,11 @@ documents every key. What you have to write yourself:
   template for a link that can use any of the groups. A rule's optional
   `body` pattern reads the state, title or category from the start of a
   ticket notification's text, for systems whose subjects do not say it
-  (GitHub's "Closed #12 as completed"). A `tracker` names the ticket
+  (GitHub's "Closed #12 as completed"). The example config's rules read
+  Jira Cloud, Jira Data Center, GitHub.com and GitLab (gitlab.com or your
+  own) this way, so their tickets close when the tracker closes them; they
+  were written against those systems' templates and public mail archives,
+  so try them on a mail of yours with `match --body-file`. A `tracker` names the ticket
   system, so request 12 of a helpdesk and issue 12 on GitHub stay two
   tickets; rules that name none share one, as every rule did before 0.4.0.
   A rule's `[rule.actions]` table names links for doing something to a
@@ -232,8 +236,9 @@ documents every key. What you have to write yourself:
   rule of the same system needs none. Request
   Tracker's take, reply and resolve pages and Jira Data Center's assign
   and comment pages can be built from the ticket's number; GitHub's,
-  GitLab's, Jira Cloud's, OTRS's and Zammad's cannot, so they have only
-  the ticket's page. A `section` lists the rule's tickets under a heading
+  Jira Cloud's, OTRS's and Zammad's cannot, so they have only the ticket's
+  page, and GitLab's none, as its subjects name the project but not its
+  path. A `section` lists the rule's tickets under a heading
   of their own after Open, instead of in Open, New, Changed, Stale and
   Closed: monitoring alerts, say, with how often each reopened. The
   notifier announces such a ticket each time it opens or reopens, and the
@@ -289,11 +294,12 @@ readers-digest show      # prints the digest and writes digest.md
 `show --json` and `mail --json` print objects with a `version`, which goes up only when a field is renamed, removed or
 changes meaning. Times are ISO 8601 in the local zone with its offset; a field that can be absent is `null`, never
 missing. Keys are those of the window and the review: `ticket:<tracker>:<id>`, `mail:<account>:<folder>:<thread>`,
-`teams:<conversation>:<message>`. A tag is `{"act", "kind", "summary", "draft"}`, or `null` when the thread is not
+`teams:<conversation>:<message>`, `teams-channel:<activity>`. A tag is `{"act", "kind", "summary", "draft"}`, or `null` when the thread is not
 reviewed or a mail came since.
 
 `show --json` holds `tickets` (each ticket once, with `new`, `changed`, `stale`, `closed` and `snoozed` as fields),
-`mail` (threads with their mails' headers and tag), `teams` and `teams_waiting` (`null` with Teams off), `meetings`,
+`mail` (threads with their mails' headers and tag), `teams`, `teams_waiting` and `teams_channels` (`null` with Teams
+off), `meetings`,
 `sources`, `hidden` and `unparsed`. A waybar module saying "3 for you, 1 stale", counting what the window lists
 first (mail flagged, or tagged for you and not answered) and the Teams chats tagged for you:
 
@@ -356,7 +362,9 @@ Install with the `teams` extra (above), set `[teams] enabled = true` and
 `account`, and run `readers-digest teams-login` once: a browser window
 opens, and you log in the way Microsoft asks. The session stays in a
 Chromium profile next to the state db, used for nothing else. Later syncs
-reuse it headless and read your unread chats (not channels). A 1:1 chat
+reuse it headless and read your unread chats, and, from Teams' activity
+feed, the unread channel posts that mention you or reply in a thread of
+yours, listed under In Teams channels (channels are not read otherwise). A 1:1 chat
 whose last text message is from the other person and still unanswered after
 `[teams] reply_after_hours` (4 by default) is listed under Waiting for your
 reply in Teams, whether you read it elsewhere or not. When

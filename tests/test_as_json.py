@@ -1,6 +1,6 @@
 from datetime import UTC
 
-from conftest import ALERT_RULE, at, mail, make_config
+from conftest import ALERT_RULE, activity, at, mail, make_config
 
 from readers_digest import as_json
 from readers_digest.digest import collect
@@ -49,3 +49,19 @@ def test_teams_chats_unread_and_waiting_for_a_reply_are_listed_with_teams_on(tmp
                                 "mentions_me": True, "quotes_me": False}]
     assert out["teams_waiting"] == [{"key": "teams:dm:1", "id": "dm", "title": "Bob", "sender": "Bob",
                                      "sent_at": "2026-11-04T01:00:00+00:00", "text": "Can you check?"}]
+
+
+def test_channel_threads_are_listed_with_their_activities_and_null_with_teams_off(tmp_path):
+    cfg = make_config("[teams]\nenabled = true\n")
+    with Store(tmp_path / "state.db", cfg.rules) as store:
+        store.record_activities([activity("1", at(4))])
+        out = as_json.digest(collect(store, cfg, at(3), at(4, 9)), UTC)
+        off = as_json.digest(collect(store, make_config(), at(3), at(4, 9)), UTC)
+    [x] = out["teams_channels"]
+    assert {k: v for k, v in x.items() if k != "link"} == {
+        "key": "teams-channel:1", "channel_id": "19:deploys@thread.tacv2", "root_id": "100", "team": "Platform",
+        "channel": "Deployments", "tag": None,
+        "activities": [{"id": "1", "kind": "mention", "message_id": "10", "at": "2026-11-04T10:00:00+00:00",
+                        "sender": "Ada Example", "text": "check the rollout?"}]}
+    assert x["link"].startswith("https://teams.microsoft.com/l/message/")
+    assert off["teams_channels"] is None

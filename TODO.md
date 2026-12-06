@@ -11,8 +11,6 @@ Features a fuller version could have; none is started.
   Zammad have no such page buildable from the ticket's number in the mail.
 - **Teams notification mail.** Parse Teams' "you have unread messages" mail
   as a fallback when the web session is logged out.
-- **Teams channels.** Read channel posts that mention the reader, not only
-  chats.
 
 ## Open issues
 
@@ -141,12 +139,43 @@ Features a fuller version could have; none is started.
   not a wrong result, and the same one `mail` folders pay within
   `retention_days`. Closed by skipping the body fetch of a mail whose
   stored row has a head.
-- **One rule cannot cover several GitHub repositories.** Issue numbers
-  start again in each repository, but a rule's `tracker` is fixed, so
-  issue 12 of two repositories read by one rule fold into one ticket. The
-  remedy today is a hand-written rule and tracker per repository
-  (config.example.toml). Closed by letting a subject group, such as the
-  repository, be part of the tracker.
+- **One rule cannot cover several GitHub repositories or GitLab projects.**
+  Issue numbers start again in each repository, but a rule's `tracker` is
+  fixed, so issue 12 of two repositories read by one rule fold into one
+  ticket (GitLab's rule folds projects of the same name). The remedy today
+  is a hand-written rule and tracker per repository (config.example.toml).
+  Closed by letting a subject group, such as the repository, be part of the
+  tracker.
+- **A channel reply without its thread's id stands alone.** A feed item
+  with no `sourceReplyChainId` is taken as a root post
+  (`teams/channel.py`, `_activity`), so its link opens the reply as a
+  thread and two such replies of one thread are listed, announced and
+  reviewed apart. The fetched post's `conversationLink`
+  (`;messageid=<root id>`, docs/research/teams-activity-feed.md) names the
+  root; closed by taking `root_id` from it in `teams/web.py`'s `_with_text`.
+- **An edited channel post keeps its first text.** `_with_text`
+  (`teams/web.py`) fetches a post once and reuses that text while the
+  activity stays unread, so an edit made after that is not shown in the
+  digest or the review prompt. Closed by storing the version the text was
+  fetched at and fetching again when the feed item's is newer.
+- **Unread channel activities past the feed's third page are dropped.**
+  `FEED_PAGES` (`teams/web.py`) bounds the read, and `record_activities`
+  replaces what is stored, so an unread mention that 600 newer feed items
+  push back leaves the digest while still unread. Closed by stopping only
+  at Mark all as read, with a larger bound kept as a guard.
+- **GitLab tickets have no link.** A rule's `url` takes only subject
+  groups (`rules._check_url`), and GitLab's subjects name the project by
+  its display name; the path is only in the text
+  (`https://…/acme/web/-/issues/12`). Closed by letting a url field be a
+  body group too, or by a rule per project with its path written in.
+- **Jira Cloud's status changes are read only into listed states.** Its
+  text/plain part writes "Status: In Progress Done", old and new with one
+  space between, so the example rule lists the states a change can end in
+  (config.example.toml, `jira-cloud`); a change into another one leaves the
+  ticket in its old state. The HTML part has an arrow between the two
+  (docs/research/tracker-notification-mails.md, Jira Cloud). Closed by
+  reading the HTML part for such rules, a change to how a mail's text is
+  chosen, or by a real Cloud mail showing the text has changed since 2024.
 - **Release notes can outgrow what a release accepts.** `scripts/release`
   (rendered from agent-estate v0.3.1) caps the notes at 150 subjects, not
   bytes, and passes them as one `--notes` argument: long or non-ASCII

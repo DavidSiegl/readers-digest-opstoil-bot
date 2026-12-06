@@ -60,15 +60,39 @@ role = "mail"
 # Try a rule with: readers-digest match "the subject" --from sender@example.com
 # (add --body "the text" or --body-file mail.txt for a body pattern)
 
-# Jira: "[JIRA] (OPS-1234) Disk full on db01", and when it batches a ticket's
-# updates, "[JIRA] Updates for OPS-1234: Disk full on db01". Jira's subjects
-# carry no status, so without a `body` pattern its tickets stay open until
-# window_days hides them.
+# The rules below for Jira Cloud, Jira Data Center, GitHub and GitLab are
+# written against those systems' notification mails as their templates and
+# public archives show them (docs/research/tracker-notification-mails.md in
+# the repository); check them with `match --body-file` on a mail of yours.
+# None of these systems says a state when a ticket is opened, so a new one
+# is open, its state unknown, until a mail changes it.
+#
+# Jira Cloud: "[JIRA] (OPS-1234) Disk full on db01", from jira@<site>.atlassian.net;
+# Data Center sends the same subject, so the sender tells them apart. The text
+# names a status change as "Status: <old> <new>" with nothing between the two,
+# in the line that starts with who changed it and when ("bob 10:05 AM CET",
+# a no-break space in the time), so the body pattern lists the states it can
+# end in: put your workflow's states there, or a change to one not listed
+# leaves the ticket as it was.
+[[rule]]
+name = "jira-cloud"
+subject = '^\[JIRA\] \((?P<ticket>(?P<category>[A-Z][A-Z0-9]+)-\d+)\) (?P<title>.+)$'
+sender = '@[\w-]+\.atlassian\.net$'
+tracker = "jira-cloud"
+body = '''(?m)^(?:.+ \d{1,2}:\d\d\xa0|Change By: ).*?\bStatus: .*?\b(?P<state>To Do|Open|Backlog|Selected for Development|In Progress|In Review|Reopened|Resolved|Closed|Done|Won't Do)$'''
+url = "https://acme.atlassian.net/browse/{ticket}"
+
+# Jira Data Center: the same subject, and "[JIRA] Updates for OPS-1234: Disk
+# full on db01" when it batches a ticket's updates (jira-batched below). Its
+# text says a resolve, close or reopen in its first line ("bob resolved
+# OPS-1234.", underlined with dashes) and any other status change as
+# "Status: Done  (was: In Progress)"; the one `state` group reads either, as
+# a body pattern may name a group only once.
 [[rule]]
 name = "jira"
 subject = '^\[JIRA\] \((?P<ticket>(?P<category>[A-Z][A-Z0-9]+)-\d+)\) (?P<title>.+)$'
 tracker = "jira"
-state = "Open"
+body = '(?m)^(?:\S.* |\s+Status: )(?P<state>(?:resolved|closed|reopened)(?= [A-Z][A-Z0-9]+-\d+[.:]\n-+$)|(?<=Status: ).+?(?=  \(was: ))'
 url = "https://jira.example.com/browse/{ticket}"
 
 # Jira Data Center (not Cloud) has pages to assign and comment on an issue
@@ -79,26 +103,49 @@ url = "https://jira.example.com/browse/{ticket}"
 # Assign = "https://jira.example.com/secure/AssignIssue!default.jspa?key={ticket}"
 # Comment = "https://jira.example.com/secure/AddComment!default.jspa?key={ticket}"
 
+# A batched mail's text starts "ACME Operations / OPS-1234 [Done]": the
+# ticket's state now.
 [[rule]]
 name = "jira-batched"
 subject = '^\[JIRA\] Updates for (?P<ticket>(?P<category>[A-Z][A-Z0-9]+)-\d+): (?P<title>.+)$'
 tracker = "jira"                     # the same tickets as the rule above
-state = "Open"
+body = '(?m)^.+ / [A-Z][A-Z0-9]+-\d+ \[(?P<state>[^\]]+)\]$'
 url = "https://jira.example.com/browse/{ticket}"
 
-# GitHub: "[acme/web] Login broken (Issue #12)", and "Re: [acme/web] …" for
-# each comment on it. Issue numbers start again in each repository, so issue
-# 12 of two repositories would fold into one ticket: with more than one, write
-# a rule per repository, its name in `subject`, each with a tracker of its
-# own. The url takes the repository from two groups, as one group holding
+# GitHub: "[acme/web] Login broken (Issue #12)" or "… (PR #34)", and
+# "Re: [acme/web] …" for each mail after the first. The text's first line
+# says a state change: "Closed #12 as completed.", "Reopened #12.", "Merged
+# #34 into main." ("merged" is among the default closed_states), a line of
+# its own, which the pattern holds to so that a new pull request's mail,
+# whose text starts with its description, is not read as one. Issue and
+# pull request numbers are one sequence per repository, and GitHub sends
+# /issues/34 on to /pull/34. They start again in each repository, so issue
+# 12 of two repositories would fold into one ticket: with more than one,
+# write a rule per repository, its name in `subject`, each with a tracker of
+# its own. The url takes the repository from two groups, as one group holding
 # "acme/web" would be encoded to acme%2Fweb.
 [[rule]]
 name = "github"
-subject = '^(?:Re: )?\[(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)\] (?P<title>.+) \(Issue #(?P<ticket>\d+)\)$'
+subject = '^(?:Re: )?\[(?P<category>(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+))\] (?P<title>.+) \((?:Issue |PR )?#(?P<ticket>\d+)\)$'
 sender = '^notifications@github\.com$'
 tracker = "github"
-state = "Open"
+body = '^(?P<state>Closed|Reopened|Merged)(?= #\d+(?: as [\w ]+?(?: via \S+)?| into \S+)?\.(?:\n\n|$))'
 url = "https://github.com/{owner}/{repo}/issues/{ticket}"
+
+# GitLab: "Web | Login broken (#12)" for an issue and "Web | Fix login (!34)"
+# for a merge request, "Re: …" after the first, from gitlab@<host> (or
+# gitlab@mg.gitlab.com). Web is the project's name, not its path, so the
+# subject has nothing to build a link from: GitLab's tickets have none.
+# Keeping the # and ! keeps issue 12 and merge request 12 two tickets; two
+# projects of the same name need a rule each, as GitHub's repositories do.
+# The text says "Issue was closed by …", "… was reopened by …", "Merge
+# request !34 was merged".
+[[rule]]
+name = "gitlab"
+subject = '^(?:Re: )?(?P<category>.+?) \| (?P<title>.+) \((?P<ticket>[#!]\d+)\)$'
+sender = '^gitlab@'
+tracker = "gitlab"
+body = '(?m)^(?:Issue|Incident|Task|Epic|Merge request !\d+) was (?P<state>closed|reopened|merged)\b'
 
 # A helpdesk that nags: "Reminder: request #48213 is still open".
 [[rule]]
@@ -157,13 +204,13 @@ url = "https://helpdesk.example.com/requests/{ticket}"
 # stale_days = { default = 5, Helpdesk = 1 }
 # Only tickets whose category this finds (or whose category is unknown) are
 # shown, unless `show --all`. Leave it out to show every ticket.
-focus = '^(OPS|Helpdesk)$'
+focus = '^(OPS|Helpdesk|acme/web|Web)$'
 # The same on the assignee, for rules that read one; with both, a ticket must
 # pass both, and one whose assignee is unknown passes this one.
 # focus_assignee = '^Kim Doe$'
 # A mail moving a ticket from one of these states to one not listed reopens
 # it: its line says "reopened 2×" while such mail is within window_days.
-# closed_states = ["closed", "done", "resolved"]
+# closed_states = ["closed", "done", "merged", "resolved"]
 # The order of the open states' groups; others follow by name.
 state_order = ["Open", "In Progress", "Waiting for customer"]
 

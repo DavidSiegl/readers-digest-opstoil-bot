@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, timedelta
 
 import pytest
-from conftest import ALERT_REMINDER_RULE, ALERT_RULE, CONFIG, at, mail, make_config, thread, with_assignee
+from conftest import ALERT_REMINDER_RULE, ALERT_RULE, CONFIG, activity, at, mail, make_config, thread, with_assignee
 
 from readers_digest.digest import collect, format_digest
 from readers_digest.store import SCHEMA_VERSION, Cursor, Snooze, Source, Store, Tag, Ticket
@@ -728,3 +728,16 @@ def test_thread_of_gives_a_mail_gone_or_not_and_its_thread_in_its_folder_less_ma
         m, mails = store.thread_of(mid)
         assert m.message_id == mid and [x.message_id for x in mails] == ["<t0@x>", "<t2@x>"]
     assert store.thread_of("<nope@x>") is None
+
+
+def test_record_activities_replaces_what_is_stored_and_a_tag_lasts_while_its_activity_does(store):
+    a, b = activity("1", at(1)), replace(activity("2", at(2), kind="reply", root="200"), whole=True)
+    store.record_activities([b, a])
+    assert store.teams_activities() == [a, b]
+    store.record_tags([Tag("teams-channel:2", "me", "question", "", None)], at(2))
+    store.prune(at(30))
+    assert set(store.tags()) == {"teams-channel:2"}
+    store.record_activities([a])
+    assert store.teams_activities() == [a]
+    store.prune(at(30))
+    assert store.tags() == {}

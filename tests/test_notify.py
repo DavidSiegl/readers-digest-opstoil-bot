@@ -1,6 +1,6 @@
 import subprocess
 
-from conftest import ALERT_RULE, CONFIG, at, mail, make_config, with_assignee
+from conftest import ALERT_RULE, CONFIG, activity, at, mail, make_config, with_assignee
 
 from readers_digest.notify import decide, send
 from readers_digest.store import Source, Store
@@ -115,3 +115,18 @@ def test_a_reopening_since_since_is_announced_though_older_than_the_window(tmp_p
         store.record([mail("[FIRING:1] HighCPU", at(1)), mail("[RESOLVED] HighCPU", at(2)),
                       mail("[FIRING:1] HighCPU", at(3, 23)), mail("[FIRING:1] HighCPU", at(5, 12))])
         assert run(store, cfg, at(6, 9), since=at(3, 0)) == "Alerts: 1 opened (HighCPU)"
+
+
+def test_a_channel_thread_for_the_reader_is_announced_once_per_new_activity(store):
+    cfg = make_config("[teams]\nenabled = true\n")
+    store.record_activities([activity("1", at(2))])
+    assert run(store, cfg, at(3)) == "Teams: 1 channel thread for you (Platform › Deployments)"
+    assert run(store, cfg, at(4)) is None
+    store.record_activities([activity("1", at(2)), activity("2", at(4), kind="reply")])
+    assert run(store, cfg, at(5)) == "Teams: 1 channel thread for you (Platform › Deployments)"
+
+
+def test_two_threads_of_one_channel_name_it_once(store):
+    cfg = make_config("[teams]\nenabled = true\n")
+    store.record_activities([activity("1", at(2)), activity("2", at(2), root="200")])
+    assert run(store, cfg, at(3)) == "Teams: 2 channel threads for you (Platform › Deployments)"
