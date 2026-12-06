@@ -202,7 +202,8 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The columns each schema version added, as (table, column), newest first.
-ADDED_COLUMNS = {15: (*(("teams_conversation", c) for c in ("last_id", "last_sender_name", "last_mine", "last_text")),
+ADDED_COLUMNS = {15: (*(("teams_conversation", c)
+                        for c in ("last_id", "last_sent_at", "last_sender_name", "last_mine")),
                       ("teams_message", "quotes_me")),
                  14: (("message", "actions"), ("ticket", "actions")), 13: (("message", "calendar"),),
                  12: (("message", "assignee"), ("ticket", "assignee")), 11: (("run", "error_wants_login"),),
@@ -493,14 +494,14 @@ def test_record_teams_keeps_whether_a_message_quotes_the_reader(store):
     assert {m.id: m.quotes_me for m in store.teams()[1]} == {"1": True, "2": False}
 
 
-def test_record_teams_keeps_who_wrote_each_chats_newest_message(store):
-    last = LastMessage("9", "Bob", False, True)
+def test_record_teams_keeps_each_chats_newest_text_message(store):
+    last = LastMessage("9", at(4, 12), "Bob", False)
     store.record_teams([conv("c1", last=last), conv("c2")], [])
     assert {c.id: c.last for c in store.teams()[0]} == {"c1": last, "c2": None}
 
 
-def test_a_version_14_db_knows_no_chats_newest_message_until_the_next_sync(tmp_path, cfg):
-    db, last = tmp_path / "state.db", LastMessage("9", "Bob", True, False)
+def test_a_version_14_db_knows_no_chats_newest_text_message_until_the_next_sync(tmp_path, cfg):
+    db, last = tmp_path / "state.db", LastMessage("9", at(4), "Bob", True)
     with Store(db, cfg.rules) as s:
         s.record_teams([conv("c1")], [])
     downgrade(db, 14)

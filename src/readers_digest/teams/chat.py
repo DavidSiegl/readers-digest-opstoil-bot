@@ -4,9 +4,10 @@ teams.web fetches the Teams web client's own JSON; this turns it into rows.
 The shapes are the client's, as it sends them to itself:
 
 - csa `api/v3/teams/users/me`: `chats`, each with `isOneOnOne`, `threadType`
-  (chat or meeting), `title`, `members`, `lastMessage` (the newest message, in
-  camelCase: `messageType`, `from` as a bare MRI, `imDisplayName`,
-  `composeTime`), `isRead` and the read position `consumptionHorizon`; and
+  (chat or meeting), `title`, `members`, `lastMessage` (the newest message, of
+  any type, in camelCase: `messageType`, `from` as a bare MRI,
+  `imDisplayName`, `composeTime`, `properties`), `isRead` and the read
+  position `consumptionHorizon`; and
   `teams` with their channels, which are not read: only 1:1, group and meeting
   chats are.
 - chatsvc `users/ME/conversations/<id>/messages`: `messages`, newest first,
@@ -43,14 +44,13 @@ LINK_PREFIX = "https://teams.microsoft.com/l/"
 
 @dataclass(frozen=True)
 class LastMessage:
-    """Who wrote a chat's newest message, of any type, as last_message() read it."""
+    """A chat's newest text message (one of TEXT_TYPES, not deleted): who wrote it, and when it arrived."""
 
     id: str
+    sent_at: datetime
     sender_name: str
     # Written by the reader.
     mine: bool
-    # One of TEXT_TYPES: what someone wrote, not a call, a join or a rename.
-    text: bool
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,8 @@ class Conversation:
     unread: bool = False
     # The read position: what arrived after it is unread. None when Teams gives none, and then all of it is.
     read_at: datetime | None = None
-    # The newest message, sent at last_message_at. None when the chat list does not say who wrote it.
+    # The newest text message, which calls, joins and renames can follow. None when the chat list's newest
+    # message is not one, and teams.web did not find it either.
     last: LastMessage | None = None
 
 
@@ -95,7 +96,7 @@ class Message:
 class Waiting:
     """A 1:1 chat whose newest message, a text from the other person, the reader has not answered (waiting()).
 
-    Who wrote it and when: conversation.last and conversation.last_message_at.
+    Who wrote it and when: conversation.last.
     """
 
     conversation: Conversation
@@ -153,22 +154,30 @@ def conversations(me: dict, mri: str, now: datetime) -> list[Conversation]:
 
 
 def last_message(raw, me: str) -> LastMessage | None:
-    """Who wrote `raw`, a chat list's `lastMessage` or a message of a page of messages; `me` is the reader's MRI.
+    """`raw`, a chat list's `lastMessage`, as a LastMessage; `me` is the reader's MRI.
 
-    Takes either spelling: the chat list's camelCase with a bare MRI in
-    `from`, or the chat service's lower case with a URL ending in one. None
-    when `raw` is not an object, or names no sender or no id. Raises
-    AttributeError or TypeError on a field of an unexpected type, as the
-    callers' shape checks expect.
+    None unless it is a text message, not deleted, with an id, a sender
+    (`from`, a bare MRI) and a time. A field of an unexpected type also
+    gives None, never an error: this is an extra the rest of the chat list
+    must be readable without.
     """
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or raw.get("messageType") not in TEXT_TYPES:
         return None
-    sender = (raw.get("from") or "").rsplit("/", 1)[-1]
-    if not sender or not raw.get("id"):
+    sender, name, props = raw.get("from"), raw.get("imDisplayName") or "", raw.get("properties") or {}
+    if not isinstance(sender, str) or not isinstance(name, str) or not isinstance(props, dict) \
+            or props.get("deletetime") or not sender or not raw.get("id"):
         return None
-    kind = raw.get("messageType") or raw.get("messagetype")
-    name = raw.get("imDisplayName") or raw.get("imdisplayname") or ""
-    return LastMessage(str(raw["id"]), name.strip(), sender == me, kind in TEXT_TYPES)
+    try:
+        sent = _time(raw.get("composeTime"))
+    except TypeError:
+        return None
+    return LastMessage(str(raw["id"]), sent, name.strip(), sender == me) if sent else None
+
+
+def newest_text(msgs: list[Message]) -> LastMessage | None:
+    """The newest of `msgs`, text messages of one chat as messages() reads them, as a LastMessage; None if none."""
+    m = max(msgs, key=lambda m: (m.sent_at, m.id), default=None)
+    return LastMessage(m.id, m.sent_at, m.sender_name, m.mine) if m else None
 
 
 def messages(conversation_id: str, page: dict, me: str) -> list[Message]:
@@ -253,19 +262,18 @@ def waiting(convs: list[Conversation], msgs: list[Message], now: datetime, after
             within: timedelta) -> list[Waiting]:
     """The 1:1 chats of `convs` waiting for the reader's reply as of `now`, the longest waiting first.
 
-    One is waiting when its newest message is a text the other person wrote
-    more than `after` and less than `within` before `now`, read or not. A
-    call or anything else after that text means they have talked since. A
-    chat unread() lists is left out: it is listed there. `msgs` are the
+    One is waiting when its newest text message (Conversation.last) is the
+    other person's and arrived more than `after` and less than `within`
+    before `now`, read or not; a call after it does not count as an answer.
+    A chat unread() lists is left out: it is listed there. `msgs` are the
     stored messages, for the text.
     """
     listed = {u.conversation.id for u in unread(convs, msgs)}
     stored = {(m.conversation_id, m.id): m.text for m in msgs}
-    out = [Waiting(c, stored.get((c.id, c.last.id), ""))
-           for c in convs
-           if c.kind == "1:1" and c.id not in listed and c.last is not None and c.last.text and not c.last.mine
-           and c.last_message_at is not None and now - within < c.last_message_at < now - after]
-    return sorted(out, key=lambda w: (w.conversation.last_message_at, w.conversation.id))
+    found = [(last, c) for c in convs if c.kind == "1:1" and c.id not in listed and (last := c.last) is not None
+             and not last.mine and now - within < last.sent_at < now - after]
+    return [Waiting(c, stored.get((c.id, last.id), ""))
+            for last, c in sorted(found, key=lambda x: (x[0].sent_at, x[1].id))]
 
 
 def to_me(c: Conversation, m: Message) -> bool:
@@ -289,13 +297,16 @@ def link(c: Conversation) -> str:
 
 
 def display_title(c: Conversation, msgs: list[Message] | tuple[Message, ...]) -> str:
-    """The chat's title, or for an untitled one the other people in it, by their latest messages."""
+    """The chat's title, or for an untitled one the other people in it, by their latest messages in `msgs` or
+    else the writer of its newest text (Conversation.last)."""
     if c.title:
         return c.title
     names: list[str] = []
     for m in sorted(msgs, key=lambda m: m.sent_at, reverse=True):
         if not m.mine and m.sender_name and m.sender_name not in names:
             names.append(m.sender_name)
+    if not names and c.last is not None and not c.last.mine and c.last.sender_name:
+        names.append(c.last.sender_name)
     return ", ".join(names[:3]) or ("1:1 chat" if c.kind == "1:1" else "untitled chat")
 
 

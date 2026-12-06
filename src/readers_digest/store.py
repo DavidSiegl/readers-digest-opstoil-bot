@@ -138,9 +138,9 @@ CREATE TABLE IF NOT EXISTS teams_conversation (
     unread           INTEGER NOT NULL,
     read_at          TEXT,
     last_id          TEXT,
+    last_sent_at     TEXT,
     last_sender_name TEXT,
-    last_mine        INTEGER,
-    last_text        INTEGER
+    last_mine        INTEGER
 );
 CREATE TABLE IF NOT EXISTS teams_message (
     conversation_id TEXT NOT NULL,
@@ -212,8 +212,8 @@ CREATE TABLE IF NOT EXISTS meta (
 # ticket: version 8 has a state spelled in another case keep its state_at.
 # Version 9 adds the snooze table, 10 the section of message and ticket, 11
 # marks a run's failure that wants a login, 12 the assignee of message and ticket,
-# 13 the calendar of message, 14 the actions of message and ticket, 15 who
-# wrote a Teams chat's newest message and whether a Teams message quotes the reader.
+# 13 the calendar of message, 14 the actions of message and ticket, 15 a Teams
+# chat's newest text message and whether a Teams message quotes the reader.
 SCHEMA_VERSION = 15
 
 # The columns each version added to a table older than it, as (version, table,
@@ -246,9 +246,9 @@ _ADDED_COLUMNS = (
     (14, "ticket", "actions TEXT"),
     # Conversation.last: None until the next sync replaces the chat list (record_teams).
     (15, "teams_conversation", "last_id TEXT"),
+    (15, "teams_conversation", "last_sent_at TEXT"),
     (15, "teams_conversation", "last_sender_name TEXT"),
     (15, "teams_conversation", "last_mine INTEGER"),
-    (15, "teams_conversation", "last_text INTEGER"),
     # Not for a message stored before: it is never read again.
     (15, "teams_message", "quotes_me INTEGER NOT NULL DEFAULT 0"),
 )
@@ -811,9 +811,10 @@ class Store:
             self.con.execute("DELETE FROM teams_conversation WHERE id NOT IN (SELECT id FROM temp.listed)")
             self.con.executemany(
                 "INSERT OR REPLACE INTO teams_conversation (id, kind, title, last_message_at, tenant, unread, read_at,"
-                " last_id, last_sender_name, last_mine, last_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " last_id, last_sent_at, last_sender_name, last_mine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [(c.id, c.kind, c.title, _opt_utc(c.last_message_at), c.tenant, int(c.unread), _opt_utc(c.read_at),
-                  *((c.last.id, c.last.sender_name, int(c.last.mine), int(c.last.text)) if c.last else (None,) * 4))
+                  *((c.last.id, _utc(c.last.sent_at), c.last.sender_name, int(c.last.mine)) if c.last
+                    else (None,) * 4))
                  for c in convs],
             )
             for m in msgs:
@@ -830,8 +831,8 @@ class Store:
         convs = [Conversation(r["id"], r["kind"], r["title"], _dt(r["last_message_at"]), r["tenant"],
                               bool(r["unread"]), _dt(r["read_at"]),
                               None if r["last_id"] is None else
-                              LastMessage(r["last_id"], r["last_sender_name"], bool(r["last_mine"]),
-                                          bool(r["last_text"])))
+                              LastMessage(r["last_id"], _dt(r["last_sent_at"]), r["last_sender_name"],
+                                          bool(r["last_mine"])))
                  for r in self.con.execute("SELECT * FROM teams_conversation ORDER BY id")]
         msgs = [Message(r["conversation_id"], r["id"], _dt(r["sent_at"]), r["sender_id"], r["sender_name"],
                         r["text"] or "", bool(r["mine"]), bool(r["mentions_me"]), bool(r["quotes_me"]))

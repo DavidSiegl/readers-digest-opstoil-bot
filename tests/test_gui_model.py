@@ -240,7 +240,7 @@ def test_teams_page_lists_chats_waiting_for_a_reply_after_the_unread_ones(tmp_pa
     with Store(tmp_path / "t.db", cfg.rules) as s:
         sent = NOW - timedelta(days=1)
         s.record_teams([Conversation("19:w@x", "1:1", "Pat", sent, None, False, None,
-                                     LastMessage("m9", "Pat", False, True))], [])
+                                     LastMessage("m9", sent, "Pat", False))], [])
         s.mark_ok(Source.TEAMS, NOW)
         v = _view(s, cfg)
     p = _page(v, "teams")
@@ -248,7 +248,8 @@ def test_teams_page_lists_chats_waiting_for_a_reply_after_the_unread_ones(tmp_pa
     (row,) = p.groups[1].rows
     assert (row.title, row.subtitle) == ("Pat · 1:1", "24.11. 12:00 · Pat")
     assert p.count == 0
-    assert "teams waiting 19:w@x m9" in v.actions
+    # Listed, not announced: no action lights the tray.
+    assert not any("19:w@x" in a for a in v.actions)
 
 
 def test_failed_sync_is_a_banner_and_an_action(store):

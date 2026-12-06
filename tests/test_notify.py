@@ -69,6 +69,13 @@ def test_teams_messages_to_the_reader_are_announced_once_per_new_message(store):
     assert run(store, cfg, at(5)) == "Teams: 1 chat for you (Ops chat)"
 
 
+def test_a_group_chat_message_quoting_the_reader_is_announced(store):
+    cfg = make_config("[teams]\nenabled = true\n")
+    store.record_teams([Conversation("grp", "group", "Ops chat", at(3), unread=True)],
+                       [Message("grp", "1", at(2), "8:orgid:bob", "Bob", "Yes, at 12", False, False, True)])
+    assert run(store, cfg, at(3)) == "Teams: 1 chat for you (Ops chat)"
+
+
 def test_teams_is_not_announced_when_teams_is_off(store, cfg):
     store.record_teams([Conversation("dm", "1:1", "", at(3), unread=True)],
                        [Message("dm", "1", at(2), "8:orgid:bob", "Bob", "ping", False, False)])

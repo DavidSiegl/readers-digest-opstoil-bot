@@ -56,11 +56,13 @@ LOGIN_WAIT_S = 600
 # pages of unread messages, the oldest are not fetched.
 PAGE_SIZE = 200
 MAX_PAGES = 5
-# A 1:1 chat whose last message the chat list names no sender for is asked
-# for that message, if the chat has been active within this many days: longer
-# than [digest] window_days is likely to be, which bounds how far back a chat
-# can wait for a reply (chat.waiting).
+# A 1:1 chat whose newest text message is known neither from the chat list
+# nor from before is asked for it if the chat has been active within this many
+# days: longer than [digest] window_days is likely to be, which bounds how far
+# back a chat can wait for a reply (chat.waiting). It is looked for in the
+# newest LAST_PAGE_SIZE messages, of any type.
 LAST_SENDER_DAYS = 30
+LAST_PAGE_SIZE = 20
 REQUEST_TIMEOUT_MS = 30_000
 # The view the client asks for, which includes the messages' properties (mentions among them).
 MESSAGES_VIEW = "msnp24Equivalent|supportsMessageProperties"
@@ -187,19 +189,19 @@ def _open(ctx: BrowserContext, settings: TeamsSettings, seen: Callable[[], bool]
     raise TeamsError(f"Teams did not load within {wait_s}s")
 
 
-def read(db: Path, settings: TeamsSettings, known: dict[str, datetime] | None = None
-         ) -> tuple[list[Conversation], list[Message], list[str]]:
+def read(db: Path, settings: TeamsSettings, known: dict[str, datetime] | None = None,
+         before: dict[str, Conversation] | None = None) -> tuple[list[Conversation], list[Message], list[str]]:
     """Every chat the reader is in, the messages of the unread ones, and one line per chat that could not be read.
 
     Only conversations Teams marks unread are fetched, from the reader's
-    read position on; without one, as far back as MAX_PAGES reach. A 1:1
-    chat whose newest message the chat list names no sender for
-    (Conversation.last) is asked for that one message, if it was active
-    within LAST_SENDER_DAYS. `known`
+    read position on; without one, as far back as MAX_PAGES reach. `known`
     is the newest message stored per conversation: what is older is not
     fetched again, so a message edited after it was stored keeps its old
-    text. The requests go out with the headers the client itself sent to the
-    chat service (its access token among them), in the profile's own
+    text. `before` is the chat list as last stored, by id: a 1:1 chat's
+    newest text message (Conversation.last) the chat list does not name is
+    taken from there, or asked of the chat service (_with_last). The
+    requests go out with the headers the client itself sent to the chat
+    service (its access token among them), in the profile's own
     session. Raises TeamsError (NotLoggedIn among them), PlaywrightError, or
     OSError when the profile directory cannot be made.
     """
@@ -228,14 +230,22 @@ def read(db: Path, settings: TeamsSettings, known: dict[str, datetime] | None = 
             convs = chat.conversations(cap["me"], me, now)
         except ValueError as e:
             raise TeamsError(str(e)) from e
-        msgs: list[Message] = []
-        skipped: list[str] = []
-        convs = [_with_last(ctx, cap["base"], cap["headers"], c, me, now, skipped) for c in convs]
-        for c, since in _plan(convs, known or {}):
-            try:
-                msgs += _messages(ctx, cap["base"], cap["headers"], c, since, me)
-            except TeamsError as e:
-                skipped.append(f"{c.kind} {c.title or c.id[:12]}: {e}")
+        return _fetch(ctx, cap["base"], cap["headers"], convs, me, now, known or {}, before or {})
+
+
+def _fetch(ctx: BrowserContext, base: str, headers: dict, convs: list[Conversation], me: str, now: datetime,
+           known: dict[str, datetime], before: dict[str, Conversation]
+           ) -> tuple[list[Conversation], list[Message], list[str]]:
+    """What read() returns for `convs`, the chat list as of `now`, asked of the chat service at `base`."""
+    msgs: list[Message] = []
+    skipped: list[str] = []
+    for c, since in _plan(convs, known):
+        try:
+            msgs += _messages(ctx, base, headers, c, since, me)
+        except TeamsError as e:
+            skipped.append(f"{c.kind} {c.title or c.id[:12]}: {e}")
+    convs = [_with_last(ctx, base, headers, c, me, now, [m for m in msgs if m.conversation_id == c.id],
+                        before.get(c.id), skipped) for c in convs]
     return convs, msgs, skipped
 
 
@@ -261,27 +271,39 @@ def _messages(ctx: BrowserContext, base: str, headers: dict, c: Conversation, si
 
 
 def _with_last(ctx: BrowserContext, base: str, headers: dict, c: Conversation, me: str, now: datetime,
-               skipped: list[str]) -> Conversation:
-    """`c`, with its newest message asked of the chat service when it is a 1:1 chat active within LAST_SENDER_DAYS
-    of `now` whose chat list entry names no sender; a failure to ask is added to `skipped`, and `c` stays as it is."""
-    if c.kind != "1:1" or c.last is not None or c.last_message_at is None \
-            or c.last_message_at <= now - timedelta(days=LAST_SENDER_DAYS):
+               fetched: list[Message], before: Conversation | None, skipped: list[str]) -> Conversation:
+    """`c`, a chat of the chat list, with its newest text message (Conversation.last) where the list did not name one.
+
+    Only for a 1:1 chat. Taken from, in turn: `fetched`, this read's
+    messages of `c`, which reach to now; `before`, the chat as last stored,
+    if no message has come since (same last_message_at); the newest
+    LAST_PAGE_SIZE messages asked of the chat service, if `c` was active
+    within LAST_SENDER_DAYS of `now`. A failure to ask is added to
+    `skipped`, and what `before` knew is kept.
+    """
+    if c.last is not None or c.kind != "1:1":
         return c
+    if fetched:
+        return replace(c, last=chat.newest_text(fetched))
+    known = before.last if before is not None else None
+    unchanged = before is not None and before.last_message_at == c.last_message_at
+    if (known is not None and unchanged) or c.last_message_at is None \
+            or c.last_message_at <= now - timedelta(days=LAST_SENDER_DAYS):
+        return replace(c, last=known)
     try:
         return replace(c, last=_last(ctx, base, headers, c, me))
     except TeamsError as e:
-        skipped.append(f"{c.kind} {c.title or c.id[:12]}: {e}")
-        return c
+        skipped.append(f"{c.kind} {c.title or c.id[:12]}, its newest text message: {e}")
+        return replace(c, last=known)
 
 
 def _last(ctx: BrowserContext, base: str, headers: dict, c: Conversation, me: str) -> chat.LastMessage | None:
-    """Who wrote the newest message of `c`, of any type, asked of the chat service; None if it has none."""
-    page = _get(ctx, _messages_url(base, c, 1), headers)
+    """The newest text message among the newest LAST_PAGE_SIZE messages of `c`, asked of the chat service; None if
+    there is none. Raises TeamsError as _get does, or when the page has a field of an unexpected type."""
     try:
-        newest = page.get("messages") or []
-        return chat.last_message(newest[0], me) if newest else None
-    except (AttributeError, TypeError, KeyError) as e:
-        raise TeamsError(f"the page of messages holds a field of an unexpected type: {e}") from None
+        return chat.newest_text(chat.messages(c.id, _get(ctx, _messages_url(base, c, LAST_PAGE_SIZE), headers), me))
+    except ValueError as e:
+        raise TeamsError(str(e)) from e
 
 
 def _messages_url(base: str, c: Conversation, page_size: int) -> str:
@@ -291,8 +313,12 @@ def _messages_url(base: str, c: Conversation, page_size: int) -> str:
 
 
 def _get(ctx: BrowserContext, url: str, headers: dict) -> dict:
-    """The JSON object the chat service answers a GET of `url` with; TeamsError if it answers anything else."""
-    r = ctx.request.get(url, headers=headers, timeout=REQUEST_TIMEOUT_MS)
+    """The JSON object the chat service answers a GET of `url` with; TeamsError if it answers anything else, or
+    not at all (a timeout after REQUEST_TIMEOUT_MS among them)."""
+    try:
+        r = ctx.request.get(url, headers=headers, timeout=REQUEST_TIMEOUT_MS)
+    except PlaywrightError as e:
+        raise TeamsError(f"the chat service did not answer: {e}") from e
     if not r.ok:
         raise TeamsError(f"the chat service answered {r.status}")
     try:

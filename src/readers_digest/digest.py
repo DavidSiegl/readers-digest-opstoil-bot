@@ -531,10 +531,10 @@ def said(m: Message) -> str:
 def waited(w: Waiting, t: Callable[[datetime], str]) -> str:
     """When the message `w` waits on was sent, by `t`, and who wrote it with its stored text cut as said() does,
     on one line."""
-    c = w.conversation
-    assert c.last is not None and c.last_message_at is not None, "teams.chat.waiting lists only chats with both"
-    return f"{t(c.last_message_at)} · " + (_said(c.last.sender_name, w.text) if w.text
-                                            else clean(c.last.sender_name) or "someone")
+    last = w.conversation.last
+    assert last is not None, "teams.chat.waiting lists only chats with one"
+    return f"{t(last.sent_at)} · " + (_said(last.sender_name, w.text) if w.text
+                                       else clean(last.sender_name) or "someone")
 
 
 def _said(name: str, text: str) -> str:

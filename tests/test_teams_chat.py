@@ -19,6 +19,7 @@ from readers_digest.teams.chat import (
     link,
     messages,
     my_mri,
+    newest_text,
     oldest_arrival,
     review_key,
     to_me,
@@ -133,31 +134,42 @@ def test_unread_takes_others_messages_after_the_read_position_most_recent_chat_f
     assert [(u.conversation.id, [m.id for m in u.messages]) for u in got] == [("a", ["a3"]), ("b", ["b2"])]
 
 
-def test_conversations_keep_who_wrote_the_newest_message_as_the_chat_list_names_it():
+def test_conversations_keep_the_newest_text_message_the_chat_list_names():
     last = {"id": "1700", "messageType": "RichText/Html", "from": BOB, "imDisplayName": " Bob ",
             "composeTime": "2026-11-05T10:00:00Z"}
     me = {"chats": [chat("bob", lastMessage=last), chat("mine", lastMessage={**last, "from": ME}),
                     chat("call", lastMessage={**last, "messageType": "Event/Call"}),
-                    chat("nobody", lastMessage={"composeTime": "2026-11-05T10:00:00Z"})]}
+                    chat("deleted", lastMessage={**last, "properties": {"deletetime": "1700"}}),
+                    chat("nobody", lastMessage={**last, "from": None})]}
     got = {c.id: c.last for c in conversations(me, ME, at(6))}
-    assert got == {"bob": LastMessage("1700", "Bob", False, True), "mine": LastMessage("1700", "Bob", True, True),
-                   "call": LastMessage("1700", "Bob", False, False), "nobody": None}
+    assert got == {"bob": LastMessage("1700", at(5), "Bob", False), "mine": LastMessage("1700", at(5), "Bob", True),
+                   "call": None, "deleted": None, "nobody": None}
 
 
-def test_last_message_reads_a_message_of_the_chat_service_too():
-    assert last_message(raw("9"), ME) == LastMessage("9", "Bob Example", False, True)
-    assert last_message(raw("9", sender=ME, kind="Event/Call"), ME) == LastMessage("9", "Bob Example", True, False)
-    assert last_message(None, ME) is None
+def test_a_newest_message_of_an_unexpected_shape_leaves_the_rest_of_the_chat_list_readable():
+    last = {"id": "1", "messageType": "Text", "from": BOB, "composeTime": "2026-11-05T10:00:00Z"}
+    for odd in ({"from": 7}, {"imDisplayName": ["Bob"]}, {"properties": "x"}):
+        [c] = conversations({"chats": [chat("c", lastMessage={**last, **odd})]}, ME, at(6))
+        assert c.last is None
+    # The chat list's own last_message_at fails on this one first, as before teams/01.
+    assert last_message({**last, "composeTime": 1700}, ME) is None
+    assert last_message("not an object", ME) is None
 
 
-def one(cid="c1", day=5, mine=False, text=True, unread_=False, hour=10) -> Conversation:
-    last = LastMessage(f"{cid}-last", "Bob", mine, text)
-    return Conversation(cid, "1:1", "", at(day, hour), None, unread_, None, last)
+def test_newest_text_is_the_latest_of_a_chats_text_messages():
+    assert newest_text([msg("c1", "2", 3, mine=True), msg("c1", "1", 2)]) == LastMessage("2", at(3), "Bob", True)
+    assert newest_text([]) is None
+
+
+def one(cid="c1", day=5, mine=False, unread_=False, hour=10) -> Conversation:
+    """A 1:1 chat whose newest text message was sent on `day` at `hour`, and a call an hour after it."""
+    last = LastMessage(f"{cid}-last", at(day, hour), "Bob", mine)
+    return Conversation(cid, "1:1", "", at(day, hour) + timedelta(hours=1), None, unread_, None, last)
 
 
 def test_waiting_lists_unanswered_1to1_texts_between_the_two_bounds_longest_waiting_first():
-    convs = [one("new", day=9, hour=8), one("old", day=1), one("waiting", day=6), one("longer", day=4),
-             one("answered", day=5, mine=True), one("call", day=5, text=False),
+    convs = [one("new", day=9, hour=7), one("old", day=1), one("waiting", day=6), one("longer", day=4),
+             one("answered", day=5, mine=True),
              Conversation("unknown", "1:1", "", at(5), None, False), replace(one("group"), kind="group")]
     got = waiting(convs, [msg("waiting", "waiting-last", 6)], at(9), timedelta(hours=4), timedelta(days=7))
     assert [(w.conversation.id, w.text) for w in got] == [("longer", ""), ("waiting", "hi")]
@@ -202,6 +214,11 @@ def test_display_title_names_the_others_by_their_latest_message():
     ms = [msg("c1", "1", 1, name="Ann"), msg("c1", "2", 2, name="Bob"), msg("c1", "3", 3, mine=True, name="Me")]
     assert display_title(conv(), ms) == "Bob, Ann"
     assert display_title(conv(kind="1:1"), []) == "1:1 chat"
+
+
+def test_display_title_of_a_chat_with_no_stored_messages_names_the_writer_of_its_newest_text():
+    assert display_title(one("c1"), []) == "Bob"
+    assert display_title(one("c1", mine=True), []) == "1:1 chat"
 
 
 def test_skeleton_keeps_structure_and_hides_text():

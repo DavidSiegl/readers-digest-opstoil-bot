@@ -187,7 +187,8 @@ def summary(v: View) -> str:
 
 def _actions(d: Digest) -> frozenset[str]:
     """New tickets, each opening of a section's ticket, each new reminder, mail threads for the reader
-    (mail_group 0), unread Teams chats and those waiting for a reply, failed reads.
+    (mail_group 0), unread Teams chats, failed reads. Not Teams chats waiting for a reply: hours old by
+    definition, they are listed, not announced (teams/01).
 
     A mail thread's action names its latest mail too, so a mail that becomes its latest is a new action;
     one read late, dated before the latest, is not.
@@ -199,9 +200,6 @@ def _actions(d: Digest) -> frozenset[str]:
                for _, _, xs in d.mail for x in xs if mail_group(x, d.tags.get(x.key)) == 0)
     if d.teams_enabled:
         out.update(f"teams {review_key(u)}" for u in d.teams_unread)
-        # Named by the message waited on, so a newer unanswered one is a new action.
-        out.update(f"teams waiting {w.conversation.id} {w.conversation.last.id}"
-                   for w in d.teams_waiting if w.conversation.last)
     for name, st in (("mail", d.mail_runs), ("teams", d.teams_runs)):
         if st.failed and (name == "mail" or d.teams_enabled):
             out.add(f"{name} failed {st.last_error_at.isoformat()}")
