@@ -2,7 +2,19 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from conftest import ALERT_RULE, CONFIG, at, invite, mail, mail_key, make_config, tag_thread, thread, with_assignee
+from conftest import (
+    ALERT_RULE,
+    CONFIG,
+    activity,
+    at,
+    invite,
+    mail,
+    mail_key,
+    make_config,
+    tag_thread,
+    thread,
+    with_assignee,
+)
 
 from readers_digest.digest import (
     Thread,
@@ -305,7 +317,8 @@ def test_format_digest_renders_every_section(store):
     for heading in ["# Tickets in focus, 2026-11-04 10:00", "## Open (1)", "### State unknown (1)",
                     "## New since 2026-11-02 10:00 (1)", "## Stale: no mail for 5 days or more (0)",
                     "## Closed since 2026-11-02 10:00 (1)", "## New mail in work/INBOX since 2026-11-02 10:00 (1)",
-                    "## Unread in Teams (0)", "Last successful sync: 2026-11-03 10:00 · Unparsed subjects: 1"
+                    "## Unread in Teams (0)", "## In Teams channels (0)",
+                    "Last successful sync: 2026-11-03 10:00 · Unparsed subjects: 1"
                     " · Last Teams read: 2026-11-03 10:00", "- Weekly report"]:
         assert heading in text, heading
     # No invites, no Today: the digest does not claim a free day.
@@ -479,3 +492,15 @@ def test_thread_tag_ignores_older_mail_the_review_never_read_but_not_newer_mail(
     store.record(mails[3:])
     assert thread_tag(store, Thread(tuple(mails))) is None
     assert thread_tag(store, Thread(tuple(thread(1, root="<lone@x>")))) is None
+
+
+def test_a_channel_thread_for_the_reader_is_one_line_with_a_link_to_its_latest_post(store):
+    cfg = make_config("[teams]\nenabled = true\n")
+    store.mark_ok(Source.TEAMS, at(3))
+    store.record_activities([activity("1", at(3, 9)), activity("2", at(3, 11), kind="reply", sender="Grace",
+                                                              text="Done, it is *live*.")])
+    text = format_digest(collect(store, cfg, at(2), at(4)), UTC)
+    [line] = [ln for ln in text.splitlines() if "Deployments" in ln]
+    assert line.startswith("- [Platform › Deployments](<https://teams.microsoft.com/l/message/19%3Adeploys")
+    assert "parentMessageId=100" in line
+    assert line.endswith(">) · 2 unread · 2026-11-03 11:00 · Grace (replied): Done, it is \\*live\\*.")

@@ -144,7 +144,7 @@ def conversations(me: dict, mri: str, now: datetime) -> list[Conversation]:
             if not any(m.get("mri") == mri for m in c.get("members") or [] if isinstance(m, dict)):
                 continue
             kind = "1:1" if c.get("isOneOnOne") else "meeting" if c.get("threadType") == "meeting" else "group"
-            last = _time((c.get("lastMessage") or {}).get("composeTime"))
+            last = parse_time((c.get("lastMessage") or {}).get("composeTime"))
             if kind == "meeting" and (last is None or last < now - timedelta(days=MEETING_DAYS)):
                 continue
             out.append(Conversation(str(c["id"]), kind, (c.get("title") or "").strip(), last, c.get("tenantId") or None,
@@ -169,7 +169,7 @@ def last_message(raw, me: str) -> LastMessage | None:
             or props.get("deletetime") or not sender or not raw.get("id"):
         return None
     try:
-        sent = _time(raw.get("composeTime"))
+        sent = parse_time(raw.get("composeTime"))
     except TypeError:
         return None
     return LastMessage(str(raw["id"]), sent, name.strip(), sender == me) if sent else None
@@ -192,15 +192,17 @@ def messages(conversation_id: str, page: dict, me: str) -> list[Message]:
     # A field of an unexpected type fails on use (.get on a string, .strip
     # on a number): the reply's shape has changed, as for a non-object.
     try:
-        out = [x for m in page.get("messages") or [] if (x := _message(conversation_id, m, me)) is not None]
+        out = [x for m in page.get("messages") or [] if (x := message(conversation_id, m, me)) is not None]
     except (AttributeError, TypeError) as e:
         raise ValueError(f"the page of messages holds a field of an unexpected type: {e}") from None
     return sorted(out, key=lambda m: (m.sent_at, m.id))
 
 
-def _message(conversation_id: str, m, me: str) -> Message | None:
-    """`m`, one entry of a page of messages, as a Message; None unless it is a text message with text, a time and an
-    id, not deleted. Raises AttributeError or TypeError on a field of an unexpected type."""
+def message(conversation_id: str, m, me: str) -> Message | None:
+    """`m`, one message of conversation `conversation_id` as the chat service gives it (one entry of a page of
+    messages, or one message fetched alone), as a Message; `me` is the reader's MRI. None unless it is a text
+    message with text, a time and an id, not deleted. Raises AttributeError or TypeError on a field of an
+    unexpected type."""
     if not isinstance(m, dict):
         return None
     props = m.get("properties") or {}
@@ -210,7 +212,7 @@ def _message(conversation_id: str, m, me: str) -> Message | None:
     html = m.get("messagetype") == "RichText/Html"
     text = (html_to_text(content) if html else content).strip()
     # Arrival, as the read position counts it; composetime can be earlier.
-    sent = _time(m.get("originalarrivaltime") or m.get("composetime"))
+    sent = parse_time(m.get("originalarrivaltime") or m.get("composetime"))
     if not text or sent is None or not m.get("id"):
         return None
     sender = (m.get("from") or "").rsplit("/", 1)[-1]
@@ -237,7 +239,7 @@ def oldest_arrival(page: dict) -> datetime | None:
     """
     try:
         times = [t for m in page.get("messages") or [] if isinstance(m, dict)
-                 if (t := _time(m.get("originalarrivaltime") or m.get("composetime"))) is not None]
+                 if (t := parse_time(m.get("originalarrivaltime") or m.get("composetime"))) is not None]
     except TypeError as e:
         raise ValueError(f"the page of messages holds a time of an unexpected type: {e}") from None
     return min(times, default=None)
@@ -362,7 +364,9 @@ def _quoted(html: str) -> set[str]:
     return p.authors
 
 
-def _time(s: str | None) -> datetime | None:
+def parse_time(s: str | None) -> datetime | None:
+    """`s`, a time as Teams writes it ("2026-10-05T09:12:00.1234567Z"), in UTC when it names no zone; None when it is
+    empty or does not parse. Raises TypeError when `s` is not a string."""
     if not s:
         return None
     try:

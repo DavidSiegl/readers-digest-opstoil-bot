@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import NamedTuple, Self, overload
 
 from readers_digest.rules import Action, Kind, Match, Rules
+from readers_digest.teams.channel import Activity
 from readers_digest.teams.chat import Conversation, LastMessage, Message
 
 SCHEMA = """
@@ -155,6 +156,24 @@ CREATE TABLE IF NOT EXISTS teams_message (
     PRIMARY KEY (conversation_id, id)
 );
 
+-- The unread channel activities (teams.channel.Activity) the last read of
+-- the activity feed found: all of them, replaced each time, so one Teams
+-- says is read is gone, with its text. group_id is '' when unknown.
+CREATE TABLE IF NOT EXISTS teams_activity (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    channel_id  TEXT NOT NULL,
+    message_id  TEXT NOT NULL,
+    root_id     TEXT NOT NULL,
+    at          TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    channel     TEXT NOT NULL,
+    team        TEXT NOT NULL,
+    group_id    TEXT NOT NULL,
+    tenant      TEXT
+);
+
 -- What the notifier has announced, so each thing is announced once: a
 -- Ticket.key, a reopening's key (digest.opening_key), or a source's failure
 -- key for its current outage (notify.decide).
@@ -164,8 +183,8 @@ CREATE TABLE IF NOT EXISTS announced (
 );
 
 -- What review's model made of a mail thread or a Teams conversation
--- (review.py), by the entry's key: digest.Thread.key, or
--- teams.chat.review_key. A Teams entry with a tag has been reviewed and is not
+-- (review.py), by the entry's key: digest.Thread.key,
+-- teams.chat.review_key or teams.channel.review_key. A Teams entry with a tag has been reviewed and is not
 -- sent again; a mail thread, as long as reviewed_mail names its key for each of
 -- its mails. draft is a reply for the reader to edit, or NULL.
 CREATE TABLE IF NOT EXISTS tag (
@@ -213,8 +232,9 @@ CREATE TABLE IF NOT EXISTS meta (
 # Version 9 adds the snooze table, 10 the section of message and ticket, 11
 # marks a run's failure that wants a login, 12 the assignee of message and ticket,
 # 13 the calendar of message, 14 the actions of message and ticket, 15 a Teams
-# chat's newest text message and whether a Teams message quotes the reader.
-SCHEMA_VERSION = 15
+# chat's newest text message and whether a Teams message quotes the reader,
+# 16 the Teams channel activities.
+SCHEMA_VERSION = 16
 
 # The columns each version added to a table older than it, as (version, table,
 # column definition), for Store._add_columns. A row stored before has the
@@ -421,8 +441,10 @@ class Pruned(NamedTuple):
 # pruned, however old, until Teams says it is read.
 _STILL_UNREAD = ("EXISTS (SELECT 1 FROM teams_conversation c WHERE c.id = teams_message.conversation_id"
                  " AND c.unread = 1 AND (c.read_at IS NULL OR teams_message.sent_at > c.read_at))")
-# The review key of every stored Teams message (teams.chat.review_key, which this must spell the same).
-_REVIEW_KEYS = "SELECT 'teams:' || conversation_id || ':' || id FROM teams_message"
+# The review key of every stored Teams message and channel activity (teams.chat.review_key and
+# teams.channel.review_key, which this must spell the same).
+_REVIEW_KEYS = ("SELECT 'teams:' || conversation_id || ':' || id FROM teams_message"
+                " UNION ALL SELECT 'teams-channel:' || id FROM teams_activity")
 # The Ticket.key of every ticket row satisfying `{where}`, which this must spell the same.
 _TICKET_KEYS = "SELECT 'ticket:' || tracker || ':' || id FROM ticket WHERE {where}"
 
@@ -851,6 +873,22 @@ class Store:
                         r["text"] or "", bool(r["mine"]), bool(r["mentions_me"]), bool(r["quotes_me"]))
                 for r in self.con.execute("SELECT * FROM teams_message ORDER BY sent_at, id")]
         return convs, msgs
+
+    def record_activities(self, acts: Iterable[Activity]) -> None:
+        """Replace the stored channel activities with `acts`, atomically: what is not among them is read, and goes."""
+        with self._transaction():
+            self.con.execute("DELETE FROM teams_activity")
+            self.con.executemany(
+                "INSERT OR REPLACE INTO teams_activity (id, kind, channel_id, message_id, root_id, at, sender_name,"
+                " text, channel, team, group_id, tenant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(a.id, a.kind, a.channel_id, a.message_id, a.root_id, _utc(a.at), a.sender_name, a.text, a.channel,
+                  a.team, a.group_id, a.tenant) for a in acts])
+
+    def teams_activities(self) -> list[Activity]:
+        """The stored channel activities, oldest first."""
+        return [Activity(r["id"], r["kind"], r["channel_id"], r["message_id"], r["root_id"], _dt(r["at"]),
+                         r["sender_name"], r["text"], r["channel"], r["team"], r["group_id"], r["tenant"])
+                for r in self.con.execute("SELECT * FROM teams_activity ORDER BY at, id")]
 
     def teams_latest(self) -> dict[str, datetime]:
         """The newest stored message's time, per conversation that has one."""

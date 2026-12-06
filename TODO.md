@@ -11,8 +11,6 @@ Features a fuller version could have; none is started.
   Zammad have no such page buildable from the ticket's number in the mail.
 - **Teams notification mail.** Parse Teams' "you have unread messages" mail
   as a fallback when the web session is logged out.
-- **Teams channels.** Read channel posts that mention the reader, not only
-  chats.
 
 ## Open issues
 

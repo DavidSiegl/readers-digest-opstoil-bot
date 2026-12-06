@@ -1,4 +1,5 @@
-"""New mail and unread Teams chats -> a language model's tag for each: who has to act, what it is, a summary, a draft.
+"""New mail, unread Teams chats and channel threads -> a language model's tag for each: who has to act, what it is,
+a summary, a draft.
 
 `readers-digest review` sends what it has not sent before to the command
 in `[review] command` (the prompt on stdin, the answer on stdout), checks
@@ -26,6 +27,7 @@ from readers_digest.config import Config, ReviewSettings
 from readers_digest.digest import Thread, clean, current_tags, md, sender_name, threads
 from readers_digest.mask import Masker
 from readers_digest.store import Mail, Source, Store, Tag
+from readers_digest.teams import channel
 from readers_digest.teams.chat import Conversation, Message, display_title, review_key, to_me, unread
 
 # Text sent per entry, and per call of the command.
@@ -50,9 +52,9 @@ class ReviewError(Exception):
 class Entry:
     """One thing sent for review."""
 
-    # The tag's key: a mail thread's Thread.key, or teams.chat.review_key.
+    # The tag's key: a mail thread's Thread.key, teams.chat.review_key or teams.channel.review_key.
     key: str
-    # What the model cites as source: "m1", "t1".
+    # What the model cites as source: "m1", "t1", "c1".
     id: str
     # How review.md names it.
     label: str
@@ -64,17 +66,19 @@ class Entry:
 
 
 def collect(store: Store, cfg: Config, since: datetime) -> list[Entry]:
-    """Every entry not reviewed yet: threads of unmatched mail sent at or after `since`, then unread Teams chats.
+    """Every entry not reviewed yet: threads of unmatched mail sent at or after `since`, then unread Teams chats,
+    then Teams channel threads with unread posts for the reader.
 
     The threads (digest.threads) come oldest latest mail first. Teams chats
-    are entries only once Teams has been read; Teams' own read marker
-    decides which, not `since`.
+    and channel threads are entries only once Teams has been read; Teams'
+    own read marks decide which, not `since`.
     """
     mail_threads = threads(store.mail(since))
     tags = current_tags(store, mail_threads)
     out = [_mail_entry(x, f"m{n}") for n, x in enumerate(reversed(mail_threads), 1)]
     if cfg.teams.enabled and store.last_runs(Source.TEAMS).last_ok_at:
         out += _teams_entries(store, cfg.review.reader)
+        out += _channel_entries(store, cfg.review.reader)
     return [e for e in out if e.key not in tags]
 
 
@@ -126,6 +130,27 @@ def _teams_entries(store: Store, reader: str) -> list[Entry]:
                          f"Teams, {title} ({c.kind})\nMessages marked [unread] are new to {reader}; those marked "
                          f"[to {reader}] are written to them.\n\n{body}"))
     return out
+
+
+def _channel_entries(store: Store, reader: str) -> list[Entry]:
+    """One entry per channel thread with unread posts mentioning the reader or replying in a thread of theirs."""
+    out = []
+    for n, x in enumerate(channel.threads(store.teams_activities()), 1):
+        last = x.activities[-1]
+        where = clean(channel.place(last))
+        body = "\n".join(_channel_line(a, reader) for a in x.activities)
+        if len(body) > ITEM_CHARS:
+            body = f"[earlier posts cut]\n{body[-ITEM_CHARS:]}"
+        out.append(Entry(channel.review_key(x), f"c{n}", f"Teams, {where}: {clean(last.sender_name) or 'someone'}",
+                         f"Teams channel {where}, one thread\nEach post is unread and either mentions {reader} or "
+                         f"replies in a thread of theirs, as marked.\n\n{body}"))
+    return out
+
+
+def _channel_line(a: channel.Activity, reader: str) -> str:
+    # One line per post, as _teams_line, for the same reason.
+    mark = f"[mentions {reader}]" if a.kind == "mention" else "[reply]"
+    return f"{a.at.isoformat(timespec='minutes')} {clean(a.sender_name) or 'someone'} {mark}: {clean(a.text)}"
 
 
 def _teams_line(c: Conversation, m: Message, new: bool, reader: str) -> str:

@@ -17,12 +17,14 @@ NO_EXTRA = "Playwright is not installed: install the `teams` extra, then run `pl
 
 
 def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
-    """Read the Teams chat list and unread messages into `store`; returns an exit status.
+    """Read the Teams chat list, unread messages and unread channel activities into `store`; returns an exit status.
 
     `db` is the state db's path: the Teams browser profile lives next to
     it. A failure is recorded as Source.TEAMS's, for the digest's banner,
     marked as wanting a login when teams-login would mend it, and printed
-    to stderr.
+    to stderr. A chat, the activity feed or a post that could not be read
+    is not a failure: a line on stderr says what was skipped, and when it is
+    the feed, the activities stored before stay.
     """
     now = datetime.now(UTC)
 
@@ -39,17 +41,21 @@ def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
         return failed("no Teams login yet: run readers-digest teams-login", error_wants_login=True)
     try:
         stored, _ = store.teams()
-        convs, msgs, skipped = web.read(db, settings, store.teams_latest(), {c.id: c for c in stored})
+        convs, msgs, acts, skipped = web.read(db, settings, store.teams_latest(), {c.id: c for c in stored},
+                                              {a.id: a for a in store.teams_activities()})
     except web.NotLoggedIn as e:
         return failed(failure_line(e), error_wants_login=True)
     except (web.TeamsError, web.PlaywrightError, OSError) as e:  # OSError: the profile directory
         return failed(failure_line(e))
     new = store.record_teams(convs, msgs)
+    if acts is not None:
+        store.record_activities(acts)
     store.mark_ok(Source.TEAMS, now)
     for why in skipped:
         print(f"readers-digest: teams: skipped {why}", file=sys.stderr)
     print(f"teams: {len(convs)} chats, {sum(c.unread for c in convs)} unread, {new} new messages ({len(msgs)} read)"
-          + (f", {len(skipped)} conversations not read" if skipped else ""))
+          + (f", {len(acts)} unread in channels" if acts is not None else "")
+          + (f", {len(skipped)} skipped" if skipped else ""))
     return EXIT_OK
 
 

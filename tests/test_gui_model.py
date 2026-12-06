@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from conftest import ALERT_REMINDER_RULE, ALERT_RULE, invite, mail_key, tag_thread
+from conftest import ALERT_REMINDER_RULE, ALERT_RULE, activity, invite, mail_key, tag_thread
 
 from readers_digest.config import parse
 from readers_digest.digest import collect
@@ -244,7 +244,7 @@ def test_teams_page_lists_chats_waiting_for_a_reply_after_the_unread_ones(tmp_pa
         s.mark_ok(Source.TEAMS, NOW)
         v = _view(s, cfg)
     p = _page(v, "teams")
-    assert [g.title for g in p.groups] == ["Unread in Teams", "Waiting for your reply"]
+    assert [g.title for g in p.groups] == ["Unread in Teams", "Waiting for your reply", "In Teams channels"]
     (row,) = p.groups[1].rows
     assert (row.title, row.subtitle) == ("Pat · 1:1", "24.11. 12:00 · Pat")
     assert p.count == 0
@@ -401,3 +401,18 @@ def test_snooze_commands_name_the_ticket_as_the_cli_does_and_the_snooze_chosen()
         "snooze T-1 until 26.11.2026", ["snooze", ":T-1", "--until", "2026-11-26T00:00:00+01:00"])
     assert model.snooze_command("hr:12", None, tz) == ("snooze hr:12 for good", ["snooze", "hr:12", "--for-good"])
     assert model.unsnooze_command(":T-1") == ("unsnooze T-1", ["unsnooze", ":T-1"])
+
+
+def test_a_channel_thread_is_a_row_on_the_teams_page_and_an_action(tmp_path):
+    cfg = _cfg(teams=True)
+    with Store(tmp_path / "t.db", cfg.rules) as s:
+        s.record_activities([activity("1", NOW - timedelta(hours=1))])
+        s.mark_ok(Source.TEAMS, NOW)
+        v = _view(s, cfg)
+    p = _page(v, "teams")
+    (row,) = p.groups[2].rows
+    assert (row.title, row.subtitle) == ("Platform › Deployments", "25.11. 11:00 · Ada Example (mentioned you): "
+                                         "check the rollout?")
+    assert row.link.startswith("https://teams.microsoft.com/l/message/") and row.key == "teams-channel:1"
+    assert p.count == 1
+    assert "teams teams-channel:1" in v.actions

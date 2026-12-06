@@ -9,6 +9,7 @@ import pytest
 from readers_digest import config
 from readers_digest.digest import threads
 from readers_digest.store import Mail, Store, Tag
+from readers_digest.teams.channel import Activity
 
 CONFIG = r'''
 [[account]]
@@ -123,6 +124,13 @@ def tag_thread(store: Store, mails: list[Mail], act: str, kind: str, summary: st
     store.record_tags([Tag(x.key, act, kind, summary, draft)], x.latest.sent_at,
                       {x.key: [m.message_id for m in x.mails]})
     return x.key
+
+
+def activity(id: str, when: datetime, kind: str = "mention", root: str = "100", text: str = "check the rollout?",
+             sender: str = "Ada Example") -> Activity:
+    """An unread channel activity in Platform › Deployments, its post `id` + "0" in the thread `root`."""
+    return Activity(id, kind, "19:deploys@thread.tacv2", id + "0", root, when, sender, text, "Deployments",
+                    "Platform", "group-1", "tenant-1")
 
 
 @pytest.fixture

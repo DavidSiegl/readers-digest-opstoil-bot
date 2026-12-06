@@ -67,6 +67,7 @@ not stored. Changing `[digest]` takes effect on the next `show`.
 | `check.py` | `check`: which part of the setup works, one line per check, without reading mail. |
 | `teams/commands.py` | The Teams side of `sync`, and `teams-login` and `teams-probe`; imports `teams/web.py` only when one runs. |
 | `teams/chat.py` | Pure parsing of Teams' chat JSON into conversations and messages; what is unread, and which 1:1 chats wait for the reader's reply. |
+| `teams/channel.py` | Pure parsing of Teams' activity feed into the unread channel posts that mention the reader or reply in a thread of theirs, by thread, with links to them. |
 | `teams/web.py` | The Playwright side: the tool's own Chromium profile, login, read-only fetching. Imported only when Teams is enabled. |
 | `teams/shape.py` | What `teams-probe` records, content-free: the shape of Teams' replies and the client's writes on any host; `READS`, the methods the reader lets through to the chat service. |
 | `digest.py` | Turning the store into a `Digest` for a moment in time, and rendering it as Markdown. |

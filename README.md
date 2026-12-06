@@ -17,7 +17,7 @@
 
 # A Reader's Digest Opstoil Bot
 
-A daily digest of your open tickets, new mail and unread Teams chats,
+A daily digest of your open tickets, new mail and unread Teams chats and channel mentions,
 triaged by a language model of your choice, and read without changing a
 thing in your mailbox.
 
@@ -289,11 +289,12 @@ readers-digest show      # prints the digest and writes digest.md
 `show --json` and `mail --json` print objects with a `version`, which goes up only when a field is renamed, removed or
 changes meaning. Times are ISO 8601 in the local zone with its offset; a field that can be absent is `null`, never
 missing. Keys are those of the window and the review: `ticket:<tracker>:<id>`, `mail:<account>:<folder>:<thread>`,
-`teams:<conversation>:<message>`. A tag is `{"act", "kind", "summary", "draft"}`, or `null` when the thread is not
+`teams:<conversation>:<message>`, `teams-channel:<activity>`. A tag is `{"act", "kind", "summary", "draft"}`, or `null` when the thread is not
 reviewed or a mail came since.
 
 `show --json` holds `tickets` (each ticket once, with `new`, `changed`, `stale`, `closed` and `snoozed` as fields),
-`mail` (threads with their mails' headers and tag), `teams` and `teams_waiting` (`null` with Teams off), `meetings`,
+`mail` (threads with their mails' headers and tag), `teams`, `teams_waiting` and `teams_channels` (`null` with Teams
+off), `meetings`,
 `sources`, `hidden` and `unparsed`. A waybar module saying "3 for you, 1 stale", counting what the window lists
 first (mail flagged, or tagged for you and not answered) and the Teams chats tagged for you:
 
@@ -356,7 +357,9 @@ Install with the `teams` extra (above), set `[teams] enabled = true` and
 `account`, and run `readers-digest teams-login` once: a browser window
 opens, and you log in the way Microsoft asks. The session stays in a
 Chromium profile next to the state db, used for nothing else. Later syncs
-reuse it headless and read your unread chats (not channels). A 1:1 chat
+reuse it headless and read your unread chats, and, from Teams' activity
+feed, the unread channel posts that mention you or reply in a thread of
+yours, listed under In Teams channels (channels are not read otherwise). A 1:1 chat
 whose last text message is from the other person and still unanswered after
 `[teams] reply_after_hours` (4 by default) is listed under Waiting for your
 reply in Teams, whether you read it elsewhere or not. When

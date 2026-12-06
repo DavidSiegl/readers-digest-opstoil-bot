@@ -22,6 +22,7 @@ from readers_digest.digest import (
     meeting_time,
     midnight,
     opening_key,
+    posted,
     reopened_text,
     said,
     sender_name,
@@ -32,6 +33,8 @@ from readers_digest.digest import (
 from readers_digest.meetings import Meeting
 from readers_digest.rules import Action
 from readers_digest.store import LastRuns, Snooze, Tag, Ticket
+from readers_digest.teams import channel
+from readers_digest.teams.channel import ChannelThread
 from readers_digest.teams.chat import Unread, link, review_key
 
 TIME_FORMAT = "%d.%m. %H:%M"
@@ -79,7 +82,10 @@ def reply_uri(reply: Reply, text: str) -> str:
 
 @dataclass(frozen=True)
 class Row:
-    """One ticket, mail, meeting or Teams conversation in a group. Every string is plain text, never markup."""
+    """One ticket, mail, meeting, Teams conversation or channel thread in a group.
+
+    Every string is plain text, never markup.
+    """
 
     title: str
     subtitle: str = ""
@@ -187,8 +193,8 @@ def summary(v: View) -> str:
 
 def _actions(d: Digest) -> frozenset[str]:
     """New tickets, each opening of a section's ticket, each new reminder, mail threads for the reader
-    (mail_group 0), unread Teams chats, failed reads. Not Teams chats waiting for a reply: hours old by
-    definition, they are listed, not announced (teams/01).
+    (mail_group 0), unread Teams chats and channel threads, failed reads. Not Teams chats waiting for a reply:
+    hours old by definition, they are listed, not announced (teams/01).
 
     A mail thread's action names its latest mail too, so a mail that becomes its latest is a new action;
     one read late, dated before the latest, is not.
@@ -200,6 +206,7 @@ def _actions(d: Digest) -> frozenset[str]:
                for _, _, xs in d.mail for x in xs if mail_group(x, d.tags.get(x.key)) == 0)
     if d.teams_enabled:
         out.update(f"teams {review_key(u)}" for u in d.teams_unread)
+        out.update(f"teams {channel.review_key(x)}" for x in d.teams_channels)
     for name, st in (("mail", d.mail_runs), ("teams", d.teams_runs)):
         if st.failed and (name == "mail" or d.teams_enabled):
             out.add(f"{name} failed {st.last_error_at.isoformat()}")
@@ -398,15 +405,18 @@ def _reply(x: Thread, tag: Tag | None) -> Reply | None:
 
 def _teams(d: Digest, t) -> Page:
     """What Teams marks unread, by conversation, with the review's tag and draft; then the 1:1 chats waiting for
-    the reader's reply. The page's count is the unread ones."""
+    the reader's reply; then the channel threads with unread posts for them. The page's count is the unread chats
+    and channel threads."""
     rows = tuple(_unread_row(u, d, t) for u in d.teams_unread)
     if not d.teams_runs.last_ok_at:
         return Page("teams", "Teams", "system-users-symbolic", (Group("Teams not read yet", rows),), len(rows))
     waiting = tuple(Row(title=f"{clean(d.teams_titles.get(w.conversation.id, w.conversation.title))} · 1:1",
                         subtitle=waited(w, t), link=link(w.conversation))
                     for w in d.teams_waiting)
+    channels = tuple(_channel_row(x, d, t) for x in d.teams_channels)
     return Page("teams", "Teams", "system-users-symbolic",
-                (Group("Unread in Teams", rows), Group("Waiting for your reply", waiting)), len(rows))
+                (Group("Unread in Teams", rows), Group("Waiting for your reply", waiting),
+                 Group("In Teams channels", channels)), len(rows) + len(channels))
 
 
 def _unread_row(u: Unread, d: Digest, t) -> Row:
@@ -423,6 +433,24 @@ def _unread_row(u: Unread, d: Digest, t) -> Row:
         badges=(Badge(f"{len(u.messages)} unread"),) + (_tag_badges(tag) if tag else ()),
         details=details,
         link=link(c),
+        draft=tag.draft if tag else None,
+        key=key,
+        warn=tag is not None and tag.act == "me",
+    )
+
+
+def _channel_row(x: ChannelThread, d: Digest, t) -> Row:
+    last = x.activities[-1]
+    key = channel.review_key(x)
+    tag = d.tags.get(key)
+    details = ((tag.summary,) if tag and tag.summary else ()) + tuple(f"{t(a.at)} · {posted(a)}" for a in x.activities)
+    return Row(
+        title=clean(channel.place(last)),
+        subtitle=f"{t(last.at)} · {posted(last)}",
+        badges=((Badge(f"{len(x.activities)} unread"),) if len(x.activities) > 1 else ())
+        + (_tag_badges(tag) if tag else ()),
+        details=details,
+        link=channel.link(last),
         draft=tag.draft if tag else None,
         key=key,
         warn=tag is not None and tag.act == "me",

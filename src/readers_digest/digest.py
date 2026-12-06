@@ -1,5 +1,5 @@
 """State -> Markdown digest: open tickets by state, what is new, stale or closed, new mail, Teams chats unread
-or waiting for a reply.
+or waiting for a reply, and Teams channel posts for the reader.
 
 Reads only the store and the config: no network, no clock. The caller
 passes `now` and `since`, so the same state always renders the same text.
@@ -15,6 +15,8 @@ from itertools import pairwise
 from readers_digest.config import Config, DigestSettings
 from readers_digest.meetings import Meeting, meetings_between
 from readers_digest.store import LastRuns, Mail, Snooze, Source, Store, Tag, Ticket
+from readers_digest.teams import channel
+from readers_digest.teams.channel import ChannelThread
 from readers_digest.teams.chat import Message, Unread, Waiting, display_title, link, unread, waiting
 
 # The subjects of unparsed mail the footer lists, newest first.
@@ -145,7 +147,7 @@ class Digest:
     mail: list[tuple[str, str, list[Thread]]]
     # The review's tag of each reviewed mail thread (by Thread.key; see
     # current_tags for when a new mail takes it away) and
-    # Teams conversation (by teams.chat.review_key).
+    # Teams conversation (by teams.chat.review_key) and channel thread (by teams.channel.review_key).
     tags: dict[str, Tag]
     mail_runs: LastRuns
     # Teams is read at all: its section is shown only then.
@@ -158,6 +160,9 @@ class Digest:
     teams_waiting: list[Waiting]
     # A name for each conversation of teams_unread and teams_waiting: its title, or who is in it.
     teams_titles: dict[str, str]
+    # Channel threads with posts mentioning the reader or replying in a thread of theirs that Teams marks unread,
+    # the latest first; Teams' own read marks decide, not `since`.
+    teams_channels: list[ChannelThread]
     # Mail of tickets folders no rule matched: how many, and the newest subjects.
     unparsed: int
     unparsed_subjects: list[str]
@@ -234,6 +239,7 @@ def collect(store: Store, cfg: Config, since: datetime, now: datetime, focus_onl
         teams_waiting=teams_waiting,
         teams_titles={c.id: display_title(c, by_conv.get(c.id, []))
                       for c in [u.conversation for u in teams_unread] + [w.conversation for w in teams_waiting]},
+        teams_channels=channel.threads(store.teams_activities()) if cfg.teams.enabled else [],
         unparsed=unparsed,
         unparsed_subjects=subjects,
     )
@@ -391,6 +397,7 @@ def format_digest(d: Digest, tz: tzinfo | None = None) -> str:
     if d.teams_enabled and d.teams_runs.last_ok_at:
         _section(out, "Unread in Teams", [_unread_line(u, d, t) for u in d.teams_unread])
         _section(out, "Waiting for your reply in Teams", [_waiting_line(w, d, t) for w in d.teams_waiting])
+        _section(out, "In Teams channels", [_channel_line(x, t) for x in d.teams_channels])
 
     out += ["---", "", _footer_line(d, t)]
     if d.hidden:
@@ -535,6 +542,18 @@ def _unread_line(u: Unread, d: Digest, t: Callable[[datetime], str]) -> str:
 def _waiting_line(w: Waiting, d: Digest, t: Callable[[datetime], str]) -> str:
     c = w.conversation
     return f"- [{md(d.teams_titles.get(c.id, c.title))}](<{link(c)}>) · {md(waited(w, t))}"
+
+
+def _channel_line(x: ChannelThread, t: Callable[[datetime], str]) -> str:
+    last = x.activities[-1]
+    n = len(x.activities)
+    return (f"- [{md(channel.place(last))}](<{channel.link(last)}>)"
+            + (f" · {n} unread" if n > 1 else "") + f" · {t(last.at)} · {md(posted(last))}")
+
+
+def posted(a: channel.Activity) -> str:
+    """`a` on one line: who, what they did, and what they wrote, cut as said() cuts."""
+    return _said(f"{clean(a.sender_name) or 'someone'} ({channel.did(a)})", a.text or "(no text)")
 
 
 def said(m: Message) -> str:

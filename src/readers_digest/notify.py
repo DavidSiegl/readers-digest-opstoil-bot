@@ -1,7 +1,8 @@
 """One-line desktop notification after a timer run.
 
 Announces new open tickets in focus, a section's tickets each time they
-open or reopen, Teams messages written to the reader, and a failing source
+open or reopen, Teams messages written to the reader, Teams channel threads
+that mention them or reply to them, and a failing source
 once per outage, so a server that is down all day does
 not raise a popup on every run. What has been announced is kept in the store.
 """
@@ -15,6 +16,7 @@ from functools import partial
 from readers_digest.config import Config
 from readers_digest.digest import Digest, clean, collect, focus_known, opening_key
 from readers_digest.store import Source, Store, Ticket
+from readers_digest.teams import channel
 from readers_digest.teams.chat import review_key, to_me
 
 # Before a source's name, the key announcing its current outage.
@@ -34,7 +36,7 @@ def decide(store: Store, cfg: Config, since: datetime, now: datetime) -> tuple[s
     of old mail does not announce weeks of history; a section's ticket is
     also one when it reopened then (digest.opening_key). A Teams
     conversation is announced again when a newer message to the reader
-    arrives in it.
+    arrives in it, and a channel thread when a newer activity does.
     """
     parts, keys = [], []
     for source in Source:
@@ -54,6 +56,7 @@ def decide(store: Store, cfg: Config, since: datetime, now: datetime) -> tuple[s
     news += [(partial(_opened, sec.title), _openings(sec.open, d, cfg)) for sec in d.sections]
     news.append((_chats, {review_key(u): d.teams_titles[u.conversation.id] for u in d.teams_unread
                           if any(to_me(u.conversation, m) for m in u.messages)}))
+    news.append((_channels, {channel.review_key(x): channel.place(x.activities[-1]) for x in d.teams_channels}))
     seen = store.announced([k for _, names in news for k in names])
     for what, names in news:
         names = {k: v for k, v in names.items() if k not in seen}
@@ -73,6 +76,10 @@ def _opened(section: str, n: int) -> str:
 
 def _chats(n: int) -> str:
     return f"Teams: {n} chat{'s' if n > 1 else ''} for you"
+
+
+def _channels(n: int) -> str:
+    return f"Teams: {n} channel thread{'s' if n > 1 else ''} for you"
 
 
 def _openings(tickets: list[Ticket], d: Digest, cfg: Config) -> dict[str, str]:

@@ -48,7 +48,7 @@ def web(monkeypatch):
 def failing_sync(web, store, tmp_path, monkeypatch, login, error=None) -> bool:
     """Run commands.sync with Teams last logged in at `login` and a read that raises `error`; does the failure
     it records want a login?"""
-    def read(db, settings, known, before):
+    def read(db, settings, known, before, seen):
         raise error
 
     monkeypatch.setattr(web, "last_login", lambda db: login)
@@ -208,6 +208,63 @@ def test_a_1to1_chats_newest_text_comes_from_this_read_then_from_before_then_fro
     # No text among the newest messages asked for: what was stored stays.
     assert with_last(a, before=before).last == stored
     assert skipped == ["1:1 a, its newest text message: the chat service answered 500"]
+
+
+def feed_item(n, isread="false") -> dict:
+    """An activity feed item: a channel mention, post id 100 + n, at the epoch plus n seconds."""
+    return {"id": str(n * 1000), "properties": {"isread": isread, "activity": {
+        "activityId": n, "activityType": "mention", "activitySubtype": "person",
+        "sourceThreadId": "19:c@thread.tacv2", "sourceThreadType": "topic", "sourceMessageId": 100 + n,
+        "sourceReplyChainId": 100, "sourceUserId": "8:orgid:ada", "sourceUserImDisplayName": "Ada",
+        "messagePreview": f"preview {n}"}}}
+
+
+def test_the_feed_is_read_from_mark_all_as_read_on_and_each_new_post_fetched_whole(web):
+    from readers_digest.teams.channel import Activity, Channel
+    me, base = "8:orgid:me", "https://chats"
+    feed = f"{base}/users/ME/conversations/48%3Anotifications"
+    seen = {"3": Activity("3", "mention", "19:c@thread.tacv2", "103", "100", at(1), "Ada", "stored text", "", "", "")}
+    ctx = Service((200, {"properties": {"consumptionHorizonBookmark": "0;1500;0"}}),
+                  (200, {"messages": [feed_item(4), feed_item(3), feed_item(2, "true"), feed_item(1)],
+                         "_metadata": {"backwardLink": f"{base}/older"}}),
+                  (200, {"messages": [], "_metadata": {"backwardLink": "https://elsewhere/older"}}),
+                  (500, None))
+    skipped = []
+    acts = web._activities(ctx, base, {}, me, {"19:c@thread.tacv2": Channel("Ops", "Platform", "g")}, "t", seen,
+                           skipped)
+    # 1 is before Mark all as read, 2 is read; 3 keeps its stored text; 4's post fails, so its preview stays.
+    assert [(a.id, a.text, a.channel, a.tenant) for a in acts] == [("3", "stored text", "Ops", "t"),
+                                                                    ("4", "preview 4", "Ops", "t")]
+    assert ctx.urls[0] == feed
+    assert ctx.urls[1].startswith(feed + "/messages?") and "startTime=1" in ctx.urls[1]
+    assert ctx.urls[2:] == [f"{base}/older", f"{base}/users/ME/conversations/19%3Ac%40thread.tacv2/messages/104"]
+    assert skipped == ["the post 104 in Platform › Ops: the chat service answered 500"]
+
+
+def test_a_post_fetched_whole_replaces_the_preview(web):
+    me, base = "8:orgid:me", "https://chats"
+    ctx = Service((200, {}), (200, {"messages": [feed_item(4)]}), (200, text("104", content="whole post")))
+    [a] = web._activities(ctx, base, {}, me, {}, None, {}, [])
+    assert a.text == "whole post"
+
+
+def test_a_feed_that_cannot_be_read_gives_none_and_says_why(web):
+    skipped = []
+    assert web._activities(Service((404, None)), "https://chats", {}, "8:orgid:me", {}, None, {}, skipped) is None
+    assert web._activities(Service((200, {}), (200, {"messages": "x"})), "https://chats", {}, "8:orgid:me", {},
+                           None, {}, skipped) is None
+    assert skipped == ["the activity feed: the chat service answered 404",
+                       "the activity feed: the activity feed's page is not a page of messages: dict"]
+
+
+def test_the_token_gives_the_reader_and_the_tenant(web):
+    import base64
+    claims = base64.urlsafe_b64encode(json.dumps({"oid": "o", "tid": "t"}).encode()).decode().rstrip("=")
+    assert web._claims(f"Bearer h.{claims}.s") == {"oid": "o", "tid": "t"}
+    no_oid = base64.urlsafe_b64encode(b'{"tid": "t"}').decode()
+    for bad in ("Bearer nodots", f"Bearer h.{no_oid}.s"):
+        with pytest.raises(web.TeamsError, match="names no user"):
+            web._claims(bad)
 
 
 def test_after_the_web_tests_web_is_as_before():

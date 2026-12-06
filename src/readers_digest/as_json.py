@@ -8,7 +8,7 @@ Rules every object here keeps, for a script to rely on:
 - VERSION stays while fields are only added; renaming or removing a field,
   or changing what one means, raises it.
 - Keys are the ones the window, the notifier and review use (Ticket.key,
-  Thread.key, teams.chat.review_key), and a waiting chat's is review_key's
+  Thread.key, teams.chat.review_key, teams.channel.review_key), and a waiting chat's is review_key's
   form naming the message waited on.
 
 README's "JSON for scripts" shows the shape by example.
@@ -22,6 +22,8 @@ from readers_digest.config import Role
 from readers_digest.digest import Digest, Thread
 from readers_digest.meetings import Meeting
 from readers_digest.store import LastRuns, Mail, Tag, Ticket
+from readers_digest.teams import channel
+from readers_digest.teams.channel import Activity, ChannelThread
 from readers_digest.teams.chat import Message, Unread, Waiting, review_key
 
 VERSION = 1
@@ -32,8 +34,8 @@ def digest(d: Digest, tz: tzinfo | None = None) -> dict:
 
     `tickets` is flat: each ticket the digest shows, once, with the lists
     the Markdown puts it under as fields (new, changed, stale, closed,
-    snoozed). `teams` and `teams_waiting`, and `sources.teams`, are null
-    when Teams is off.
+    snoozed). `teams`, `teams_waiting` and `teams_channels`, and
+    `sources.teams`, are null when Teams is off.
     """
     def t(dt: datetime | None) -> str | None:
         return _time(dt, tz)
@@ -51,6 +53,7 @@ def digest(d: Digest, tz: tzinfo | None = None) -> dict:
         "mail": [_thread(x, d.tags.get(x.key), tz) for _, _, xs in d.mail for x in xs],
         "teams": [_unread(u, d, tz) for u in d.teams_unread] if teams else None,
         "teams_waiting": [_waiting(w, d, tz) for w in d.teams_waiting] if teams else None,
+        "teams_channels": [_channel_thread(x, d, tz) for x in d.teams_channels] if teams else None,
         "unparsed": {"count": d.unparsed, "subjects": list(d.unparsed_subjects)},
     }
 
@@ -159,3 +162,15 @@ def _waiting(w: Waiting, d: Digest, tz: tzinfo | None) -> dict:
     assert last is not None, "teams.chat.waiting lists only chats with one"
     return {"key": f"teams:{c.id}:{last.id}", "id": c.id, "title": d.teams_titles.get(c.id, c.title),
             "sender": last.sender_name, "sent_at": _time(last.sent_at, tz), "text": w.text or None}
+
+
+def _channel_thread(x: ChannelThread, d: Digest, tz: tzinfo | None) -> dict:
+    key, last = channel.review_key(x), x.activities[-1]
+    return {"key": key, "channel_id": last.channel_id, "root_id": last.root_id, "team": last.team or None,
+            "channel": last.channel or None, "link": channel.link(last),
+            "activities": [_activity(a, tz) for a in x.activities], "tag": _tag(d.tags.get(key))}
+
+
+def _activity(a: Activity, tz: tzinfo | None) -> dict:
+    return {"id": a.id, "kind": a.kind, "message_id": a.message_id, "at": _time(a.at, tz), "sender": a.sender_name,
+            "text": a.text}
