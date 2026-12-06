@@ -313,8 +313,8 @@ def mail(store: Store, message_id: str, as_json_: bool) -> int:
         return EXIT_FAILED
     m, mails = found
     gone = all(x.message_id != m.message_id for x in mails)
-    # With all of its thread gone (archived after acting on it, say), the mail stands for the thread it left, so
-    # that its tag and draft still show.
+    # With all of its thread gone (archived after acting on it, say), the mail is tagged as a thread of its own,
+    # so that the tag it was reviewed under still shows; each gone mail of the thread answers for itself.
     x = Thread(tuple(mails) or (m,))
     tag, key = thread_tag(store, x), x.key
     if as_json_:

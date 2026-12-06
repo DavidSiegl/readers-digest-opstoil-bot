@@ -85,8 +85,9 @@ def current_tags(store: Store, mail_threads: Iterable[Thread]) -> dict[str, Tag]
 
 
 def thread_tag(store: Store, x: Thread) -> Tag | None:
-    """The review's tag of `x`, a thread's mail as the store holds all of it, gone mail left out (Store.thread_of),
-    as current_tags would leave it for a digest whose `since` cut the thread where the review began reading it.
+    """The review's tag of `x`, a thread's mail as the store holds all of it (Store.thread_of: gone mail left out,
+    or a gone mail alone), as current_tags would leave it for a digest whose `since` cut the thread where the
+    review began reading it.
 
     So mail before the first one the tag was made from does not count
     against it; mail after it that the review did not read does. None when
