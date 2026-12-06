@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import sys
 from dataclasses import replace
@@ -6,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import ALERT_RULE, CONFIG, at, mail, make_config, with_assignee
+from conftest import ALERT_RULE, CONFIG, at, mail, mail_key, make_config, tag_thread, thread, with_assignee
 from test_imap import PASSWORD, USER, FakeIMAP, FakeServer
 
 from readers_digest import check, cli
@@ -517,3 +518,114 @@ def test_snooze_refuses_a_closed_ticket(home, cfg, capsys):
         s.record([mail("[OPS-1] a is now Closed", at(1))])
     assert main(home, "snooze", "OPS-1", "--for-good") == 1
     assert "OPS-1 is closed" in capsys.readouterr().err
+
+
+# --- show --json and mail ------------------------------------------------------
+
+
+@pytest.fixture
+def known_store(home, cfg, monkeypatch):
+    """At 2026-11-10 12:00 UTC: OPS-1 opened that morning, and an INBOX thread <t0@x>, <t1@x> since the 9th, tagged
+    from both its mails with a draft; the path of its state db."""
+    monkeypatch.setattr(cli, "_now", lambda: at(10, 12))
+    db = home / "db" / "state.db"
+    with Store(db, cfg.rules) as s:
+        s.record([mail("[OPS-1] Disk full is now Open", at(10, 8), "<ops1@x>"), *thread(2, first=9)])
+        tag_thread(s, thread(2, first=9), "me", "request", "Asks for the plan", "Here it is.")
+    return db
+
+
+def test_show_json_prints_the_digest_as_json_and_writes_digest_md_as_markdown(home, known_store, capsys):
+    assert main(home, "show", "--json") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["version"] == 1 and out["focus_only"] is True
+    assert datetime.fromisoformat(out["generated_at"]) == at(10, 12)
+    assert out["sources"]["teams"] is None and out["teams"] is None and out["teams_waiting"] is None
+    assert out["sources"]["mail"] == {"last_ok_at": None, "failed": False, "error": None, "needs_login": False}
+    [ticket] = out["tickets"]
+    assert ticket["key"] == "ticket::OPS-1" and ticket["state"] == "Open" and ticket["section"] is None
+    assert ticket["new"] is True and not (ticket["changed"] or ticket["stale"] or ticket["closed"])
+    assert ticket["snoozed"] is None and ticket["reopened_at"] == []
+    assert datetime.fromisoformat(ticket["state_at"]) == at(10, 8)
+    [x] = out["mail"]
+    assert x["key"] == mail_key("<t0@x>") and x["subject"] == "Plan"
+    assert [m["message_id"] for m in x["mails"]] == ["<t0@x>", "<t1@x>"]
+    assert x["tag"] == {"act": "me", "kind": "request", "summary": "Asks for the plan", "draft": "Here it is."}
+    assert "text" not in x["mails"][0]
+    assert out["unparsed"] == {"count": 0, "subjects": []}
+    assert (home / "db" / "digest.md").read_text().startswith("# Tickets in focus, ")
+
+
+def test_show_json_quiet_prints_nothing(home, known_store, capsys):
+    assert main(home, "show", "--json", "--quiet") == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_mail_prints_one_mail_whole_with_its_thread_s_tag_and_draft(home, known_store, capsys):
+    assert main(home, "mail", "<t1@x>") == 0
+    out = capsys.readouterr().out
+    assert out.startswith("From: bob@example.com\nDate: ")
+    assert "Subject: Re: Plan\nFolder: work/INBOX\nMessage-ID: <t1@x>\nFlags: none\n\nreply 1\n\n" in out
+    assert out.endswith("Review: me, request: Asks for the plan\n\nDraft:\nHere it is.\n")
+
+
+def test_mail_json_has_the_text_and_the_thread_s_key_and_tag(home, known_store, capsys):
+    assert main(home, "mail", "<t0@x>", "--json") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["version"] == 1 and out["thread_key"] == mail_key("<t0@x>")
+    assert out["mail"]["text"] == "the plan" and out["mail"]["text_note"] is None and out["mail"]["gone"] is False
+    assert datetime.fromisoformat(out["mail"]["sent_at"]) == at(9)
+    assert out["tag"]["draft"] == "Here it is."
+
+
+def test_mail_says_why_a_ticket_mail_has_no_text_and_that_it_is_not_reviewed(home, known_store, capsys):
+    assert main(home, "mail", "<ops1@x>") == 0
+    out = capsys.readouterr().out
+    assert "\n(text not kept: not kept for a tickets folder)\n" in out
+    assert out.endswith("Review: not reviewed, or a newer mail came since\n")
+    assert main(home, "mail", "<ops1@x>", "--json") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["mail"]["text"] is None and out["mail"]["text_note"] == "not kept for a tickets folder"
+    assert out["tag"] is None
+
+
+def test_mail_exits_1_when_no_such_mail_is_stored(home, known_store, capsys):
+    assert main(home, "mail", "<nope@x>") == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and "no mail <nope@x> in the state db" in captured.err
+
+
+def test_mail_strips_controls_from_what_others_wrote_and_keeps_the_body_s_lines(home, cfg, capsys):
+    with Store(home / "db" / "state.db", cfg.rules) as s:
+        s.record([mail("Hi\x1b[2J\x9b31m", at(9), "<esc@x>", folder="INBOX", sender="Eve\x1b]52;c;eA==\x07",
+                       body="line 1\r\n\x1b]8;;https://evil\x07line\t2\x9b")])
+    assert main(home, "mail", "<esc@x>") == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\x07" not in out and "\x9b" not in out
+    assert "From: Eve ]52;c;eA==\n" in out and "Subject: Hi [2J 31m\n" in out
+    assert "\n\nline 1\n]8;;https://evilline\t2\n\n" in out
+    assert main(home, "mail", "<esc@x>", "--json") == 0
+    raw = capsys.readouterr().out
+    assert "\x1b" not in raw and "\x9b" not in raw and "\\u009b" in raw
+    assert json.loads(raw)["mail"]["subject"] == "Hi\x1b[2J\x9b31m"
+
+
+def test_mail_says_a_mail_gone_from_its_folder_is_gone_and_keeps_its_thread_s_tag(home, known_store, cfg, capsys):
+    later = thread(3, first=9)[2]
+    with Store(known_store, cfg.rules) as s:
+        s.record([later])
+        s.mark_gone("work", "INBOX", at(9), ["<t0@x>", "<t1@x>"])
+    assert main(home, "mail", "<t2@x>") == 0
+    out = capsys.readouterr().out
+    assert "Folder: work/INBOX (gone from it)\n" in out and "Review: me, request" in out
+    assert main(home, "mail", "<t2@x>", "--json") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["mail"]["gone"] is True and out["tag"]["act"] == "me" and out["thread_key"] == mail_key("<t0@x>")
+
+
+def test_mail_whose_whole_thread_left_its_folder_still_shows_its_tag_and_draft(home, known_store, cfg, capsys):
+    with Store(known_store, cfg.rules) as s:
+        s.mark_gone("work", "INBOX", at(9), [])
+    assert main(home, "mail", "<t1@x>") == 0
+    out = capsys.readouterr().out
+    assert "(gone from it)" in out and out.endswith("Review: me, request: Asks for the plan\n\nDraft:\nHere it is.\n")

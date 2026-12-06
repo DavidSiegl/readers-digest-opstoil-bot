@@ -12,13 +12,33 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from readers_digest import ARCHIVE, EXIT_FAILED, EXIT_OK, __version__, failure_line, imap, lock, notify, write_private
+from readers_digest import (
+    ARCHIVE,
+    EXIT_FAILED,
+    EXIT_OK,
+    __version__,
+    as_json,
+    failure_line,
+    imap,
+    lock,
+    notify,
+    write_private,
+)
 from readers_digest import check as check_
 from readers_digest import config as config_
 from readers_digest import review as review_
 from readers_digest import unparsed as unparsed_
 from readers_digest.config import Config, ConfigError
-from readers_digest.digest import collect, format_digest, md, previous_working_day
+from readers_digest.digest import (
+    Thread,
+    clean,
+    clean_text,
+    collect,
+    format_digest,
+    md,
+    previous_working_day,
+    thread_tag,
+)
 from readers_digest.imap import SourceError
 from readers_digest.store import Source, Store, Ticket, default_path
 from readers_digest.teams import commands as teams_cmds
@@ -56,6 +76,8 @@ def main(argv: list[str] | None = None) -> int:
                          " local time (default: start of the previous working day)")
     sh.add_argument("--notify", action="store_true", help="send a desktop notification for what is new")
     sh.add_argument("--quiet", action="store_true", help="do not print the digest")
+    sh.add_argument("--json", action="store_true", help="print the digest as JSON, for scripts (digest.md stays"
+                                                        " Markdown)")
 
     rv = sub.add_parser("review", help="have [review] command tag the mail and Teams chats not reviewed yet, into"
                                        " review.md next to the state db (sends their text to that command)")
@@ -64,6 +86,9 @@ def main(argv: list[str] | None = None) -> int:
                          " day)")
     rv.add_argument("--quiet", action="store_true", help="do not print the review")
 
+    ml = sub.add_parser("mail", help="print one stored mail whole, with its thread's review tag and draft")
+    ml.add_argument("message_id", metavar="MESSAGE-ID", help="its Message-ID, angle brackets included")
+    ml.add_argument("--json", action="store_true", help="as JSON, for scripts")
     m = sub.add_parser("match", help="say which rule reads a subject and what it reads, for writing rules")
     m.add_argument("subject")
     m.add_argument("--from", dest="sender", default="", metavar="SENDER",
@@ -148,7 +173,10 @@ def _store_command(args: argparse.Namespace, cfg: Config, db: Path, store: Store
 
         return _locked("sync", SYNC_WAIT_S, sync_all)
     if args.command == "show":
-        return show(store, cfg, db.parent / "digest.md", args.since, not args.all, args.notify, args.quiet)
+        return show(store, cfg, db.parent / "digest.md", args.since, not args.all, args.notify, args.quiet,
+                    args.json)
+    if args.command == "mail":
+        return mail(store, args.message_id, args.json)
     if args.command == "review":
         # Two reviews at once would send the same mail to the model twice.
         return _locked("review", REVIEW_WAIT_S,
@@ -244,18 +272,20 @@ def _record_folder(store: Store, r: imap.FolderResult, backfill_days: int) -> No
 
 
 def show(store: Store, cfg: Config, out: Path, since: datetime | None, focus_only: bool, notify_: bool,
-         quiet: bool) -> int:
-    """Write the digest to `out`, print it unless `quiet`, and with notify_ announce what is new; an exit status."""
+         quiet: bool, as_json_: bool = False) -> int:
+    """Write the digest to `out`, print it unless `quiet` (as_json_: as as_json.digest's JSON, not Markdown), and
+    with notify_ announce what is new; an exit status."""
     now = _now()
     since = since or previous_working_day(now)
-    text = format_digest(collect(store, cfg, since, now, focus_only))
+    d = collect(store, cfg, since, now, focus_only)
+    text = format_digest(d)
     try:
         write_private(out, text)
     except OSError as e:
         print(f"readers-digest: cannot write {out}: {e}", file=sys.stderr)
         return EXIT_FAILED
     if not quiet:
-        print(text, end="")
+        print(as_json.dumps(as_json.digest(d)) + "\n" if as_json_ else text, end="")
     if not notify_:
         return EXIT_OK
     line, keys = notify.decide(store, cfg, since, now)
@@ -267,6 +297,41 @@ def show(store: Store, cfg: Config, out: Path, since: datetime | None, focus_onl
             print(f"readers-digest: {e}", file=sys.stderr)
             return EXIT_FAILED
     store.mark_announced(keys, now)
+    return EXIT_OK
+
+
+def mail(store: Store, message_id: str, as_json_: bool) -> int:
+    """Print the stored mail `message_id` whole, with its thread's review tag (digest.thread_tag) and draft, as
+    text or (as_json_) as as_json.mail's JSON; EXIT_FAILED, saying so on stderr, when no such mail is stored.
+
+    Everything printed that someone else wrote is cleaned (digest.clean,
+    clean_text, as_json.dumps).
+    """
+    found = store.thread_of(message_id)
+    if found is None:
+        print(f"readers-digest: no mail {clean(message_id)} in the state db", file=sys.stderr)
+        return EXIT_FAILED
+    m, mails = found
+    gone = all(x.message_id != m.message_id for x in mails)
+    # With all of its thread gone (archived after acting on it, say), the mail is tagged as a thread of its own,
+    # so that the tag it was reviewed under still shows; each gone mail of the thread answers for itself.
+    x = Thread(tuple(mails) or (m,))
+    tag, key = thread_tag(store, x), x.key
+    if as_json_:
+        print(as_json.dumps(as_json.mail(m, gone, key, tag)))
+        return EXIT_OK
+    flags = ", ".join(f for f, on in (("answered", m.answered), ("flagged", m.flagged)) if on) or "none"
+    note = as_json.text_note(m) or ""
+    out = [f"From: {clean(m.sender)}", f"Date: {m.sent_at.astimezone().strftime('%Y-%m-%d %H:%M')}",
+           f"Subject: {clean(m.subject)}", f"Folder: {clean(m.account)}/{clean(m.folder)}"
+           + (" (gone from it)" if gone else ""), f"Message-ID: {clean(m.message_id)}", f"Flags: {flags}", "",
+           clean_text(m.body_text) if m.body_text is not None else f"(text not kept: {clean(note)})", ""]
+    if tag is None:
+        out.append("Review: not reviewed, or a newer mail came since")
+    else:
+        out.append(f"Review: {clean(tag.act)}, {clean(tag.kind)}: {clean(tag.summary)}")
+        out += ["", "Draft:", clean_text(tag.draft)] if tag.draft else []
+    print("\n".join(out))
     return EXIT_OK
 
 

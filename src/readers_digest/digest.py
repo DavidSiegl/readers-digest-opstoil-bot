@@ -84,6 +84,20 @@ def current_tags(store: Store, mail_threads: Iterable[Thread]) -> dict[str, Tag]
     return {k: t for k, t in store.tags().items() if k not in stale}
 
 
+def thread_tag(store: Store, x: Thread) -> Tag | None:
+    """The review's tag of `x`, a thread's mail as the store holds all of it (Store.thread_of: gone mail left out,
+    or a gone mail alone), as current_tags would leave it for a digest whose `since` cut the thread where the
+    review began reading it.
+
+    So mail before the first one the tag was made from does not count
+    against it; mail after it that the review did not read does. None when
+    the thread has no tag, or that leaves none.
+    """
+    reviewed = store.reviewed_mail()
+    first = next((i for i, m in enumerate(x.mails) if reviewed.get(m.message_id) == x.key), 0)
+    return current_tags(store, [Thread(x.mails[first:])]).get(x.key)
+
+
 @dataclass(frozen=True)
 class Digest:
     """What the digest shows; format_digest renders it, and the window shows the same."""
@@ -595,8 +609,16 @@ def clean(s: str) -> str:
     return " ".join(s.translate(_CONTROLS).split())
 
 
+def clean_text(s: str) -> str:
+    """`s` with its lines kept and every other control character removed, for text someone else wrote (a mail's
+    body, a draft quoting it) on its way to a terminal: see clean. Line breaks become "\\n"; tabs stay."""
+    return "\n".join(s.splitlines()).translate(_TEXT_CONTROLS)
+
+
 # Every C0 and C1 control character, and DEL, mapped to a space.
 _CONTROLS = dict.fromkeys([*range(0x20), *range(0x7F, 0xA0)], " ")
+# The same less newline and tab, mapped to nothing.
+_TEXT_CONTROLS = dict.fromkeys(set(_CONTROLS) - {ord("\n"), ord("\t")})
 
 
 def md(s: str) -> str:

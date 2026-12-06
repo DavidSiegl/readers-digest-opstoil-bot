@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, timedelta
 
 import pytest
-from conftest import ALERT_REMINDER_RULE, ALERT_RULE, CONFIG, at, mail, make_config, with_assignee
+from conftest import ALERT_REMINDER_RULE, ALERT_RULE, CONFIG, at, mail, make_config, thread, with_assignee
 
 from readers_digest.digest import collect, format_digest
 from readers_digest.store import SCHEMA_VERSION, Cursor, Snooze, Source, Store, Tag, Ticket
@@ -719,3 +719,12 @@ def test_prune_drops_a_snooze_whose_ticket_is_gone(tmp_path):
         assert [t.id for t in s.tickets()] == ["1"]
         s.prune(at(10))
         assert s.snoozes() == {}
+
+
+def test_thread_of_gives_a_mail_gone_or_not_and_its_thread_in_its_folder_less_mail_gone(store):
+    store.record([*thread(3), mail("Plan", at(1), "<other@x>", folder="Later")])
+    store.mark_gone("work", "INBOX", at(1), ["<t0@x>", "<t2@x>"])
+    for mid in ("<t2@x>", "<t1@x>"):
+        m, mails = store.thread_of(mid)
+        assert m.message_id == mid and [x.message_id for x in mails] == ["<t0@x>", "<t2@x>"]
+    assert store.thread_of("<nope@x>") is None
