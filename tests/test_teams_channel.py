@@ -57,11 +57,18 @@ def test_an_item_whose_kind_is_not_a_string_is_left_out(kind):
     assert acts(item(kind)) == []
 
 
-@pytest.mark.parametrize("kind, sub", [("mention", "team"), ("mention", "channel"), ("mention", "tag"),
-                                       ("reply", ""), ("replyToReply", "")])
-def test_every_mention_and_both_reply_kinds_count(kind, sub):
+@pytest.mark.parametrize("kind, sub, want", [
+    ("mention", "person", "mention"), ("mention", None, "mention"), ("mention", "team", "group-mention"),
+    ("mention", "channel", "group-mention"), ("mention", "tag", "group-mention"),
+    ("mention", "everyone", "group-mention"), ("reply", "", "reply"), ("replyToReply", "", "reply")])
+def test_every_mention_and_both_reply_kinds_count_and_a_groups_mention_is_told_apart(kind, sub, want):
     [a] = acts(item(kind, sub, wrap=json.dumps))
-    assert a.kind == ("mention" if kind == "mention" else "reply")
+    assert a.kind == want
+
+
+def test_what_the_sender_did_names_a_groups_mention_as_such():
+    assert [channel.did(a) for a in acts(item(n=0), item("mention", "team", n=1), item("reply", "", n=2))] == [
+        "mentioned you", "mentioned a group of yours", "replied"]
 
 
 @pytest.mark.parametrize("kind, sub", [("reaction", "like"), ("mentionInChat", "person"), ("reactionInChat", "sad"),

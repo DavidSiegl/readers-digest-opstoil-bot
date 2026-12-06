@@ -64,6 +64,8 @@ role = "mail"
 # written against those systems' notification mails as their templates and
 # public archives show them (docs/research/tracker-notification-mails.md in
 # the repository); check them with `match --body-file` on a mail of yours.
+# None of these systems says a state when a ticket is opened, so a new one
+# is open, its state unknown, until a mail changes it.
 #
 # Jira Cloud: "[JIRA] (OPS-1234) Disk full on db01", from jira@<site>.atlassian.net;
 # Data Center sends the same subject, so the sender tells them apart. The text
@@ -113,7 +115,9 @@ url = "https://jira.example.com/browse/{ticket}"
 # GitHub: "[acme/web] Login broken (Issue #12)" or "… (PR #34)", and
 # "Re: [acme/web] …" for each mail after the first. The text's first line
 # says a state change: "Closed #12 as completed.", "Reopened #12.", "Merged
-# #34 into main." ("merged" is among the default closed_states). Issue and
+# #34 into main." ("merged" is among the default closed_states), a line of
+# its own, which the pattern holds to so that a new pull request's mail,
+# whose text starts with its description, is not read as one. Issue and
 # pull request numbers are one sequence per repository, and GitHub sends
 # /issues/34 on to /pull/34. They start again in each repository, so issue
 # 12 of two repositories would fold into one ticket: with more than one,
@@ -125,7 +129,7 @@ name = "github"
 subject = '^(?:Re: )?\[(?P<category>(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+))\] (?P<title>.+) \((?:Issue |PR )?#(?P<ticket>\d+)\)$'
 sender = '^notifications@github\.com$'
 tracker = "github"
-body = '^(?P<state>Closed|Reopened|Merged) #\d+'
+body = '^(?P<state>Closed|Reopened|Merged)(?= #\d+(?: as [\w ]+?(?: via \S+)?| into \S+)?\.(?:\n\n|$))'
 url = "https://github.com/{owner}/{repo}/issues/{ticket}"
 
 # GitLab: "Web | Login broken (#12)" for an issue and "Web | Fix login (!34)"

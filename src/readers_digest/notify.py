@@ -93,6 +93,8 @@ def _openings(tickets: list[Ticket], d: Digest, cfg: Config) -> dict[str, str]:
 
 
 def _list(names: list[str], what: str) -> str:
+    # Two threads of one channel have one name: it is shown once.
+    names = list(dict.fromkeys(names))
     shown = ", ".join(names[:MAX_IDS])
     more = f" and {len(names) - MAX_IDS} more" if len(names) > MAX_IDS else ""
     return f"{what} ({shown}{more})"

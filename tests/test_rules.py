@@ -222,6 +222,10 @@ TRACKER_MAILS = {
         "alice <notifications@github.com>", "Re: [acme/web] Fix Safari login (PR #34)",
         "Merged #34 into main." + _GH_FOOT,
         ("github", "github", "34", "Fix Safari login", "Merged", "acme/web", _GH_URL + "34")),
+    "G5b PR opened, its description starting like an event": (
+        "alice <notifications@github.com>", "[acme/web] Fix Safari login (PR #34)",
+        "Merged #33 first, then this.\n\nYou can view, comment on, or merge this pull request online at:" + _GH_FOOT,
+        ("github", "github", "34", "Fix Safari login", None, "acme/web", _GH_URL + "34")),
     "G6 thread from before Issue/PR in subjects": (
         "annevk <notifications@github.com>", "Re: [acme/web] Is `long?` an integer type? (#670)",
         "Closed #670 as completed via #1624." + _GH_FOOT,

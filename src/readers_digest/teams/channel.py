@@ -38,7 +38,12 @@ from readers_digest.text import html_to_text
 # The activity feed's conversation on the chat service.
 FEED = "48:notifications"
 # activityType -> Activity.kind, for the kinds read; every other kind (reactions, chats, calls, apps) is skipped.
+# A mention whose activitySubtype is not one of PERSONAL is a GROUP_MENTION instead.
 KINDS = {"mention": "mention", "reply": "reply", "replyToReply": "reply"}
+# activitySubtypes of a mention of the reader by name; "" when the item gives none.
+PERSONAL = ("person", "")
+# The kind of a mention of a team, channel, tag or everyone the reader is among.
+GROUP_MENTION = "group-mention"
 # sourceThreadType of a channel; a chat's is "chat".
 CHANNEL_TYPES = ("topic", "space")
 CHANNEL_SUFFIX = "@thread.tacv2"
@@ -56,11 +61,12 @@ class Channel:
 
 @dataclass(frozen=True)
 class Activity:
-    """An unread channel post that mentions the reader ("mention") or replies in a thread of theirs ("reply")."""
+    """An unread channel post that mentions the reader ("mention") or a group of theirs (GROUP_MENTION), or replies
+    in a thread of theirs ("reply")."""
 
     # The feed item's activityId, else its message id: unique within the feed.
     id: str
-    # "mention" or "reply" (KINDS).
+    # "mention", GROUP_MENTION or "reply" (KINDS).
     kind: str
     # The channel's conversation id ("19:…@thread.tacv2").
     channel_id: str
@@ -160,6 +166,8 @@ def _activity(m, me: str, names: dict[str, Channel], tenant: str | None, before:
     if not _someone_elses_channel_post(act, me):
         return None
     kind, channel_id, message_id = KINDS[act["activityType"]], act["sourceThreadId"], _id(act["sourceMessageId"])
+    if kind == "mention" and _str(act.get("activitySubtype")) not in PERSONAL:
+        kind = GROUP_MENTION
     arrived = _ms(m.get("version")) or _ms(m.get("id"))
     if before is not None and arrived is not None and arrived <= before:
         return None
@@ -210,8 +218,8 @@ def place(a: Activity) -> str:
 
 
 def did(a: Activity) -> str:
-    """What `a`'s sender did, after their name: "mentioned you" or "replied"."""
-    return "mentioned you" if a.kind == "mention" else "replied"
+    """What `a`'s sender did, after their name: "mentioned you", "mentioned a group of yours" or "replied"."""
+    return {"mention": "mentioned you", GROUP_MENTION: "mentioned a group of yours"}.get(a.kind, "replied")
 
 
 def link(a: Activity) -> str:

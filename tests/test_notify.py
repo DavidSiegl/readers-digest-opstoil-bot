@@ -124,3 +124,9 @@ def test_a_channel_thread_for_the_reader_is_announced_once_per_new_activity(stor
     assert run(store, cfg, at(4)) is None
     store.record_activities([activity("1", at(2)), activity("2", at(4), kind="reply")])
     assert run(store, cfg, at(5)) == "Teams: 1 channel thread for you (Platform › Deployments)"
+
+
+def test_two_threads_of_one_channel_name_it_once(store):
+    cfg = make_config("[teams]\nenabled = true\n")
+    store.record_activities([activity("1", at(2)), activity("2", at(2), root="200")])
+    assert run(store, cfg, at(3)) == "Teams: 2 channel threads for you (Platform › Deployments)"
