@@ -10,7 +10,8 @@ from readers_digest import review
 from readers_digest.config import ReviewSettings
 from readers_digest.mask import Masker
 from readers_digest.review import BATCH_CHARS, Entry, ReviewError, ask, batches, check, collect, prompt, unfenced
-from readers_digest.store import Tag
+from readers_digest.store import Source, Tag
+from readers_digest.teams.chat import Conversation, Message
 
 SETTINGS = ReviewSettings(command=("fake-model",), reader="Alex Example")
 # The restore of a batch nothing was masked in.
@@ -164,6 +165,17 @@ def test_review_stores_tags_and_the_next_collect_offers_nothing_new(store):
 
 
 REVIEW_CONFIG = '[review]\ncommand = ["fake-model"]\nreader = "Alex Example"\n'
+
+
+def test_a_teams_message_quoting_the_reader_is_marked_as_written_to_them(store):
+    cfg = make_config(REVIEW_CONFIG + "[teams]\nenabled = true\n")
+    store.record_teams([Conversation("g", "group", "Ops", at(2), None, True)],
+                       [Message("g", "1", at(2), "8:orgid:bob", "Bob", "Yes, at 12", False, False, True),
+                        Message("g", "2", at(2, 11), "8:orgid:bob", "Bob", "Anyone else?", False, False)])
+    store.mark_ok(Source.TEAMS, at(2))
+    [entry] = collect(store, cfg, at(1))
+    assert "Bob [unread] [to Alex Example]: Yes, at 12" in entry.text
+    assert "Bob [unread]: Anyone else?" in entry.text
 
 
 def long_mails(n: int) -> list:

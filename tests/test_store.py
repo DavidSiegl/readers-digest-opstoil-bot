@@ -202,8 +202,8 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The columns each schema version added, as (table, column), newest first.
-ADDED_COLUMNS = {15: tuple(("teams_conversation", c) for c in ("last_id", "last_sender_name", "last_mine",
-                                                              "last_text")),
+ADDED_COLUMNS = {15: (*(("teams_conversation", c) for c in ("last_id", "last_sender_name", "last_mine", "last_text")),
+                      ("teams_message", "quotes_me")),
                  14: (("message", "actions"), ("ticket", "actions")), 13: (("message", "calendar"),),
                  12: (("message", "assignee"), ("ticket", "assignee")), 11: (("run", "error_wants_login"),),
                  10: (("message", "section"), ("ticket", "section")),
@@ -486,6 +486,11 @@ def test_record_teams_replaces_the_chat_list(store):
     assert [c.id for c in convs] == ["c1"]
     assert [m.id for m in msgs] == ["1", "3"]
     assert store.teams_latest() == {"c1": at(3)}
+
+
+def test_record_teams_keeps_whether_a_message_quotes_the_reader(store):
+    store.record_teams([conv("c1")], [replace(msg("c1", "1", 1), quotes_me=True), msg("c1", "2", 2)])
+    assert {m.id: m.quotes_me for m in store.teams()[1]} == {"1": True, "2": False}
 
 
 def test_record_teams_keeps_who_wrote_each_chats_newest_message(store):

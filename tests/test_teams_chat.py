@@ -93,6 +93,33 @@ def test_messages_keep_text_oldest_first_and_mark_mine_and_mentions():
     assert third.text == "Fish & chips?\n\nAt 12" and third.mentions_me
 
 
+def quote_of(author: str, inner: str = "") -> str:
+    """A quoted reply's blockquote as the Teams web client writes it, quoting `author`'s message."""
+    return (f'<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="1700000000000">'
+            f'<strong itemprop="mri" itemid="{author}">Someone</strong>'
+            f'<span itemprop="time" itemid="1700000000000"></span><p itemprop="preview">Lunch?</p>{inner}'
+            f'</blockquote>')
+
+
+def test_a_reply_quoting_the_readers_message_is_marked_and_counts_as_to_them():
+    got = messages("c1", {"messages": [
+        raw("1", content=quote_of(ME) + "<p>Yes, at 12</p>", kind="RichText/Html"),
+        raw("2", content=quote_of(BOB) + "<p>Sure</p>", kind="RichText/Html"),
+        raw("3", content=f'<blockquote><strong itemprop="mri" itemid="{ME}">Me</strong></blockquote>',
+            kind="RichText/Html"),
+        raw("4", content=quote_of(BOB, quote_of(ME)) + "<p>Nested</p>", kind="RichText/Html"),
+        raw("5", content=quote_of(ME), kind="Text"),
+        raw("6", content=quote_of(BOB) + f'<p><span itemprop="mri" itemid="{ME}">after</span></p>',
+            kind="RichText/Html"),
+    ]}, ME)
+    assert {m.id: m.quotes_me for m in got} == {"1": True, "2": False, "3": False, "4": True, "5": False,
+                                                "6": False}
+    assert got[0].text == "Someone\nLunch?\n\nYes, at 12"
+    group = conv()
+    assert to_me(group, got[0]) and not to_me(group, got[1])
+    assert not to_me(group, replace(got[0], mine=True))
+
+
 def test_messages_tolerate_a_mentions_field_that_is_not_json():
     [m] = messages("c1", {"messages": [raw("1", properties={"mentions": "{oops"})]}, ME)
     assert not m.mentions_me

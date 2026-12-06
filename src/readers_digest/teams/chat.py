@@ -13,6 +13,9 @@ The shapes are the client's, as it sends them to itself:
   each with `messagetype`, `content` (HTML for RichText/Html), `from` (a URL
   ending in the sender's MRI, `8:orgid:<object id>`), `imdisplayname`,
   `composetime`, `originalarrivaltime` and `properties.mentions` (a JSON string).
+  A reply quotes the message it answers in its HTML as a `<blockquote
+  itemtype="http://schema.skype.com/Reply">` holding an element with
+  `itemprop="mri"` whose `itemid` is the quoted author's MRI.
 
 These are not a published API: Microsoft can change them with any client
 release, and the `teams-probe` command records their current shape.
@@ -24,6 +27,7 @@ tool never marks anything read (teams.web blocks every write).
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
 from urllib.parse import quote
 
 from readers_digest.text import html_to_text
@@ -83,6 +87,8 @@ class Message:
     # Written by the reader.
     mine: bool
     mentions_me: bool
+    # Quotes a message of the reader's, as a reply to it does.
+    quotes_me: bool = False
 
 
 @dataclass(frozen=True)
@@ -173,28 +179,33 @@ def messages(conversation_id: str, page: dict, me: str) -> list[Message]:
     """
     if not isinstance(page, dict):
         raise ValueError(f"the page of messages is a {type(page).__name__}, not an object")
-    out = []
     # A field of an unexpected type fails on use (.get on a string, .strip
     # on a number): the reply's shape has changed, as for a non-object.
     try:
-        for m in page.get("messages") or []:
-            if not isinstance(m, dict):
-                continue
-            props = m.get("properties") or {}
-            if m.get("messagetype") not in TEXT_TYPES or props.get("deletetime"):
-                continue
-            content = m.get("content") or ""
-            text = (html_to_text(content) if m.get("messagetype") == "RichText/Html" else content).strip()
-            # Arrival, as the read position counts it; composetime can be earlier.
-            sent = _time(m.get("originalarrivaltime") or m.get("composetime"))
-            if not text or sent is None or not m.get("id"):
-                continue
-            sender = (m.get("from") or "").rsplit("/", 1)[-1]
-            out.append(Message(conversation_id, str(m["id"]), sent, sender, (m.get("imdisplayname") or "").strip(),
-                               text, sender == me, me in _mentioned(props.get("mentions"))))
+        out = [x for m in page.get("messages") or [] if (x := _message(conversation_id, m, me)) is not None]
     except (AttributeError, TypeError) as e:
         raise ValueError(f"the page of messages holds a field of an unexpected type: {e}") from None
     return sorted(out, key=lambda m: (m.sent_at, m.id))
+
+
+def _message(conversation_id: str, m, me: str) -> Message | None:
+    """`m`, one entry of a page of messages, as a Message; None unless it is a text message with text, a time and an
+    id, not deleted. Raises AttributeError or TypeError on a field of an unexpected type."""
+    if not isinstance(m, dict):
+        return None
+    props = m.get("properties") or {}
+    if m.get("messagetype") not in TEXT_TYPES or props.get("deletetime"):
+        return None
+    content = m.get("content") or ""
+    html = m.get("messagetype") == "RichText/Html"
+    text = (html_to_text(content) if html else content).strip()
+    # Arrival, as the read position counts it; composetime can be earlier.
+    sent = _time(m.get("originalarrivaltime") or m.get("composetime"))
+    if not text or sent is None or not m.get("id"):
+        return None
+    sender = (m.get("from") or "").rsplit("/", 1)[-1]
+    return Message(conversation_id, str(m["id"]), sent, sender, (m.get("imdisplayname") or "").strip(), text,
+                   sender == me, me in _mentioned(props.get("mentions")), html and me in _quoted(content))
 
 
 def backward_link(page: dict) -> str:
@@ -258,8 +269,8 @@ def waiting(convs: list[Conversation], msgs: list[Message], now: datetime, after
 
 
 def to_me(c: Conversation, m: Message) -> bool:
-    """Written to the reader: in a 1:1 chat, or mentioning them, and not by them."""
-    return not m.mine and (c.kind == "1:1" or m.mentions_me)
+    """Written to the reader: in a 1:1 chat, mentioning them or quoting them, and not by them."""
+    return not m.mine and (c.kind == "1:1" or m.mentions_me or m.quotes_me)
 
 
 def review_key(u: Unread) -> str:
@@ -304,6 +315,39 @@ def _mentioned(raw) -> set[str]:
     except ValueError:
         return set()
     return {i["mri"] for i in items if isinstance(i, dict) and isinstance(i.get("mri"), str)}
+
+
+# The itemtype of a quoted reply's blockquote.
+_REPLY = "http://schema.skype.com/Reply"
+
+
+class _Quotes(HTMLParser):
+    """Collects the MRIs of the authors that quoted replies in a message's HTML name (`authors`)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.authors: set[str] = set()
+        # For each blockquote the parser is inside, outermost first, whether it is a quoted reply.
+        self.open: list[bool] = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "blockquote":
+            self.open.append(a.get("itemtype") == _REPLY)
+        elif any(self.open) and a.get("itemprop") == "mri" and a.get("itemid"):
+            self.authors.add(a["itemid"])
+
+    def handle_endtag(self, tag):
+        if tag == "blockquote" and self.open:
+            self.open.pop()
+
+
+def _quoted(html: str) -> set[str]:
+    """The MRIs of the authors whose messages `html`, a RichText/Html message's content, quotes in reply."""
+    p = _Quotes()
+    p.feed(html)
+    p.close()
+    return p.authors
 
 
 def _time(s: str | None) -> datetime | None:
