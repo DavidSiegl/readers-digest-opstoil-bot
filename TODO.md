@@ -139,12 +139,26 @@ Features a fuller version could have; none is started.
   not a wrong result, and the same one `mail` folders pay within
   `retention_days`. Closed by skipping the body fetch of a mail whose
   stored row has a head.
-- **One rule cannot cover several GitHub repositories.** Issue numbers
-  start again in each repository, but a rule's `tracker` is fixed, so
-  issue 12 of two repositories read by one rule fold into one ticket. The
-  remedy today is a hand-written rule and tracker per repository
-  (config.example.toml). Closed by letting a subject group, such as the
-  repository, be part of the tracker.
+- **One rule cannot cover several GitHub repositories or GitLab projects.**
+  Issue numbers start again in each repository, but a rule's `tracker` is
+  fixed, so issue 12 of two repositories read by one rule fold into one
+  ticket (GitLab's rule folds projects of the same name). The remedy today
+  is a hand-written rule and tracker per repository (config.example.toml).
+  Closed by letting a subject group, such as the repository, be part of the
+  tracker.
+- **GitLab tickets have no link.** A rule's `url` takes only subject
+  groups (`rules._check_url`), and GitLab's subjects name the project by
+  its display name; the path is only in the text
+  (`https://…/acme/web/-/issues/12`). Closed by letting a url field be a
+  body group too, or by a rule per project with its path written in.
+- **Jira Cloud's status changes are read only into listed states.** Its
+  text/plain part writes "Status: In Progress Done", old and new with one
+  space between, so the example rule lists the states a change can end in
+  (config.example.toml, `jira-cloud`); a change into another one leaves the
+  ticket in its old state. The HTML part has an arrow between the two
+  (docs/research/tracker-notification-mails.md, Jira Cloud). Closed by
+  reading the HTML part for such rules, a change to how a mail's text is
+  chosen, or by a real Cloud mail showing the text has changed since 2024.
 - **Release notes can outgrow what a release accepts.** `scripts/release`
   (rendered from agent-estate v0.3.1) caps the notes at 150 subjects, not
   bytes, and passes them as one `--notes` argument: long or non-ASCII

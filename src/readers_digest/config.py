@@ -123,7 +123,7 @@ class DigestSettings:
     focus: re.Pattern[str] | None = None
     focus_assignee: re.Pattern[str] | None = None
     # States in which a ticket counts as closed, compared casefolded.
-    closed_states: frozenset[str] = frozenset({"closed", "done", "resolved"})
+    closed_states: frozenset[str] = frozenset({"closed", "done", "merged", "resolved"})
     # The order open tickets are grouped by state in. States not listed come after, in name order.
     state_order: tuple[str, ...] = ()
 
