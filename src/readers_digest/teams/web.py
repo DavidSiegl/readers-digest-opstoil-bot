@@ -241,16 +241,16 @@ def read(db: Path, settings: TeamsSettings, known: dict[str, datetime] | None = 
         ctx.on("request", on_request)
         ctx.on("response", on_response)
         _open(ctx, settings, lambda: "headers" in cap and "me" in cap)
-        claims = _claims(cap["headers"]["authorization"])
-        me = chat.my_mri(claims["oid"])
+        oid, tenant = _reader(cap["headers"]["authorization"])
+        me = chat.my_mri(oid)
         now = datetime.now(UTC)
         try:
             convs = chat.conversations(cap["me"], me, now)
         except ValueError as e:
             raise TeamsError(str(e)) from e
         convs, msgs, skipped = _fetch(ctx, cap["base"], cap["headers"], convs, me, now, known or {}, before or {})
-        acts = _activities(ctx, cap["base"], cap["headers"], me, channel.channels(cap["me"]),
-                           tid if isinstance(tid := claims.get("tid"), str) and tid else None, seen or {}, skipped)
+        acts = _activities(ctx, cap["base"], cap["headers"], me, channel.channels(cap["me"]), tenant, seen or {},
+                           skipped)
         return convs, msgs, acts, skipped
 
 
@@ -411,16 +411,17 @@ def _read_only(route) -> None:
         route.abort()
 
 
-def _claims(authorization: str) -> dict:
-    """The access token's claims, among them `oid`, the reader's object id, and `tid`, their tenant; read locally,
-    the token is not checked here. Raises TeamsError when the token names no user."""
+def _reader(authorization: str) -> tuple[str, str | None]:
+    """The reader's object id and their tenant (None when the token names none), from the access token's claims;
+    read locally, the token is not checked here. Raises TeamsError when the token names no user."""
     try:
         payload = authorization.split()[-1].split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        claims["oid"]
+        oid = claims["oid"]
     except (IndexError, ValueError, KeyError, TypeError) as e:
         raise TeamsError(f"the client's token names no user ({type(e).__name__})") from e
-    return claims
+    tid = claims.get("tid")
+    return oid, tid if isinstance(tid, str) and tid else None
 
 
 def _text(page: Page) -> str:

@@ -142,14 +142,9 @@ def _activity(m, me: str, names: dict[str, Channel], tenant: str | None, before:
     if not isinstance(props, dict) or props.get("deletetime") or _read(props.get("isread")):
         return None
     act = _object(props.get("activity"))
-    kind = KINDS.get(act.get("activityType"))
-    channel_id = act.get("sourceThreadId")
-    message_id = _id(act.get("sourceMessageId"))
-    if kind is None or not isinstance(channel_id, str) or not message_id or act.get("sourceUserId") == me \
-            or act.get("messagePreviewTemplateOption") == "deleted":
+    if not _someone_elses_channel_post(act, me):
         return None
-    if act.get("sourceThreadType") not in CHANNEL_TYPES and not channel_id.endswith(CHANNEL_SUFFIX):
-        return None
+    kind, channel_id, message_id = KINDS[act["activityType"]], act["sourceThreadId"], _id(act["sourceMessageId"])
     arrived = _ms(m.get("version")) or _ms(m.get("id"))
     if before is not None and arrived is not None and arrived <= before:
         return None
@@ -162,6 +157,17 @@ def _activity(m, me: str, names: dict[str, Channel], tenant: str | None, before:
         _id(act.get("sourceReplyChainId")) or message_id, at, _str(act.get("sourceUserImDisplayName")).strip(),
         _preview(act.get("messagePreview")), named.name if named else _str(act.get("sourceThreadTopic")),
         named.team if named else "", named.group_id if named else "", tenant)
+
+
+def _someone_elses_channel_post(act: dict, me: str) -> bool:
+    """Whether `act`, an item's activity, is a mention or reply of a kind read here, about a post in a channel that
+    is still there, by someone other than `me`; when true, its activityType, sourceThreadId (a str) and
+    sourceMessageId (an id) are there."""
+    channel_id = act.get("sourceThreadId")
+    return act.get("activityType") in KINDS and isinstance(channel_id, str) \
+        and bool(_id(act.get("sourceMessageId"))) and act.get("sourceUserId") != me \
+        and act.get("messagePreviewTemplateOption") != "deleted" \
+        and (act.get("sourceThreadType") in CHANNEL_TYPES or channel_id.endswith(CHANNEL_SUFFIX))
 
 
 def threads(acts: list[Activity]) -> list[ChannelThread]:

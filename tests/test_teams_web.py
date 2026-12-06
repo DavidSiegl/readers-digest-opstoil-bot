@@ -260,11 +260,13 @@ def test_a_feed_that_cannot_be_read_gives_none_and_says_why(web):
 def test_the_token_gives_the_reader_and_the_tenant(web):
     import base64
     claims = base64.urlsafe_b64encode(json.dumps({"oid": "o", "tid": "t"}).encode()).decode().rstrip("=")
-    assert web._claims(f"Bearer h.{claims}.s") == {"oid": "o", "tid": "t"}
+    assert web._reader(f"Bearer h.{claims}.s") == ("o", "t")
+    no_tid = base64.urlsafe_b64encode(b'{"oid": "o", "tid": ""}').decode()
+    assert web._reader(f"Bearer h.{no_tid}.s") == ("o", None)
     no_oid = base64.urlsafe_b64encode(b'{"tid": "t"}').decode()
     for bad in ("Bearer nodots", f"Bearer h.{no_oid}.s"):
         with pytest.raises(web.TeamsError, match="names no user"):
-            web._claims(bad)
+            web._reader(bad)
 
 
 def test_after_the_web_tests_web_is_as_before():

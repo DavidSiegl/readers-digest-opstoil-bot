@@ -33,6 +33,7 @@ other on almost every field, but treat a field that only one of them names as we
 feed reads it there. None of them uses a separate activity or notifications service, CSA, or Trouter alone:
 
 - RT [`crates/chatsvc/src/activity_feed.rs:12,112-116`](https://github.com/danieldaeschle/rusty-teams/blob/604b5f04288f0d1c584e93ca2a764f8aabfa894d/crates/chatsvc/src/activity_feed.rs#L112-L116):
+
   ```rust
   pub const ACTIVITY_FEED_ID: &str = "48:notifications";
   ...
@@ -40,6 +41,7 @@ feed reads it there. None of them uses a separate activity or notifications serv
   ...
   "{}/messages?view=msnp24Equivalent|supportsMessageProperties&pageSize={PAGE_SIZE}&startTime=1"
   ```
+
   (`PAGE_SIZE = 200`, at most 3 pages, following `_metadata.backwardLink`.)
 - CC [`skills/teams-fpx/references/chatsvc-recipes.md:88-92`](https://github.com/chrischall/microsoft-teams-mcp/blob/f4f5f8a5493ec7776569f0bffbd02a9c9ab90f1b/skills/teams-fpx/references/chatsvc-recipes.md#L88-L92):
   "The bell icon's feed is the conversation `48:notifications` (the listing leaves it out — read its messages by
@@ -59,7 +61,7 @@ Trouter push delivers new items as ordinary `NewMessage` events on that conversa
 
 Request, in readers-digest's terms:
 
-```
+```text
 GET {base}/users/ME/conversations/48%3Anotifications/messages?view=msnp24Equivalent%7CsupportsMessageProperties&pageSize=200&startTime=1
 ```
 
@@ -313,6 +315,7 @@ There are two levels. They disagree in details across sources, so the parser sho
    `missing_isread_is_unread` test, OST's 48:mentions note: "a new one has none"). Absent means unread.
 2. **Per feed: properties of the `48:notifications` conversation** (GET the conversation, not `/messages`). RT
    [`activity_feed.rs:49-71,180-200`](https://github.com/danieldaeschle/rusty-teams/blob/604b5f04288f0d1c584e93ca2a764f8aabfa894d/crates/chatsvc/src/activity_feed.rs#L49-L71):
+
    ```rust
    /// `seen_ms`: the bell horizon (`consumptionhorizon`), `bookmark_ms`: Mark all as read (`consumptionHorizonBookmark`).
    /// Teams `isActivityRead` (module 804106): the item flag, or the Mark all as read bookmark at or after its version.
@@ -321,6 +324,7 @@ There are two levels. They disagree in details across sources, so the parser sho
    }
    /// Teams `getUnreadMetadataInfo`: unread and newer than the bell horizon.
    ```
+
    Both properties are `"<a>;<b>;<c>"` strings. RT reads `consumptionHorizonBookmark` as written `0;<nowMs>;0`
    (it takes the second part when the first is 0) and `consumptionhorizon` by its first part. TIR reads
    `consumptionhorizon` as `<last read id>;<read time ms>;<client message id>` and takes the time ("The other Teams
@@ -353,7 +357,7 @@ with writes (§5), which `web.py` already blocks.
 
 **The deep link.** MS documents the channel message link:
 
-```
+```text
 https://teams.microsoft.com/l/message/<channelId>/<messageId>?tenantId=<tenantId>&groupId=<groupId>&parentMessageId=<parentMessageId>&teamName=<teamName>&channelName=<channelName>&createdTime=<createdTime>
 ```
 
