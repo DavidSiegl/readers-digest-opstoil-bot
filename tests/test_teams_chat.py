@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -9,10 +10,12 @@ from readers_digest.store import Tag
 from readers_digest.teams.chat import (
     MEETING_DAYS,
     Conversation,
+    LastMessage,
     Message,
     backward_link,
     conversations,
     display_title,
+    last_message,
     link,
     messages,
     my_mri,
@@ -20,6 +23,7 @@ from readers_digest.teams.chat import (
     review_key,
     to_me,
     unread,
+    waiting,
 )
 from readers_digest.teams.shape import Recording, skeleton, url_pattern
 
@@ -100,6 +104,43 @@ def test_unread_takes_others_messages_after_the_read_position_most_recent_chat_f
             msg("read", "r1", 6), msg("caught-up", "c1", 8)]
     got = unread(convs, msgs)
     assert [(u.conversation.id, [m.id for m in u.messages]) for u in got] == [("a", ["a3"]), ("b", ["b2"])]
+
+
+def test_conversations_keep_who_wrote_the_newest_message_as_the_chat_list_names_it():
+    last = {"id": "1700", "messageType": "RichText/Html", "from": BOB, "imDisplayName": " Bob ",
+            "composeTime": "2026-11-05T10:00:00Z"}
+    me = {"chats": [chat("bob", lastMessage=last), chat("mine", lastMessage={**last, "from": ME}),
+                    chat("call", lastMessage={**last, "messageType": "Event/Call"}),
+                    chat("nobody", lastMessage={"composeTime": "2026-11-05T10:00:00Z"})]}
+    got = {c.id: c.last for c in conversations(me, ME, at(6))}
+    assert got == {"bob": LastMessage("1700", "Bob", False, True), "mine": LastMessage("1700", "Bob", True, True),
+                   "call": LastMessage("1700", "Bob", False, False), "nobody": None}
+
+
+def test_last_message_reads_a_message_of_the_chat_service_too():
+    assert last_message(raw("9"), ME) == LastMessage("9", "Bob Example", False, True)
+    assert last_message(raw("9", sender=ME, kind="Event/Call"), ME) == LastMessage("9", "Bob Example", True, False)
+    assert last_message(None, ME) is None
+
+
+def one(cid="c1", day=5, mine=False, text=True, unread_=False, hour=10) -> Conversation:
+    last = LastMessage(f"{cid}-last", "Bob", mine, text)
+    return Conversation(cid, "1:1", "", at(day, hour), None, unread_, None, last)
+
+
+def test_waiting_lists_unanswered_1to1_texts_between_the_two_bounds_longest_waiting_first():
+    convs = [one("new", day=9, hour=8), one("old", day=1), one("waiting", day=6), one("longer", day=4),
+             one("answered", day=5, mine=True), one("call", day=5, text=False),
+             Conversation("unknown", "1:1", "", at(5), None, False), replace(one("group"), kind="group")]
+    got = waiting(convs, [msg("waiting", "waiting-last", 6)], at(9), timedelta(hours=4), timedelta(days=7))
+    assert [(w.conversation.id, w.text) for w in got] == [("longer", ""), ("waiting", "hi")]
+
+
+def test_waiting_leaves_a_chat_with_unread_messages_to_unread():
+    c = one("c1", unread_=True)
+    assert waiting([c], [msg("c1", "c1-last", 5)], at(9), timedelta(hours=4), timedelta(days=7)) == []
+    # Unread by its flag, but nothing new to list there: it is waiting.
+    assert [w.conversation.id for w in waiting([c], [], at(9), timedelta(hours=4), timedelta(days=7))] == ["c1"]
 
 
 def test_to_me_is_a_1to1_chat_or_a_mention_never_my_own():

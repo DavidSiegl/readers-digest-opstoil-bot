@@ -110,6 +110,16 @@ Features a fuller version could have; none is started.
   paths. The README says only what is enforced.
   Closed by blocking every non-GET to Teams hosts except what sign-in and
   token refresh need, found with `teams-probe` against a real tenant.
+- **Who wrote a chat's newest message is read from an unchecked shape.**
+  `teams/chat.last_message` takes the sender from `lastMessage.from` and
+  the type from `messageType` in the chat list, as the Teams web client is
+  known to send them, but no `teams-probe` of a real tenant has confirmed
+  it (teams/01). If the list names no sender, `web.read` asks the chat
+  service for each 1:1 chat's newest message, one GET per chat active in
+  the last `LAST_SENDER_DAYS` (30) days on every sync; a chat waiting
+  longer than that is not listed, even with a larger `window_days`.
+  Closed by checking the shape with teams/04's probe and dropping the
+  fallback if the list carries the sender.
 - **A ticket's state cannot come from a header.** Rules read Subject,
   From and the start of the body, but no other header, so Bugzilla's and
   Redmine's tickets, whose state is in `X-Bugzilla-Status` and

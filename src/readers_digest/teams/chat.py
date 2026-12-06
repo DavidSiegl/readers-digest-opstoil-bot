@@ -4,9 +4,11 @@ teams.web fetches the Teams web client's own JSON; this turns it into rows.
 The shapes are the client's, as it sends them to itself:
 
 - csa `api/v3/teams/users/me`: `chats`, each with `isOneOnOne`, `threadType`
-  (chat or meeting), `title`, `members`, `lastMessage`, `isRead` and the read
-  position `consumptionHorizon`; and `teams` with their channels, which are
-  not read: only 1:1, group and meeting chats are.
+  (chat or meeting), `title`, `members`, `lastMessage` (the newest message, in
+  camelCase: `messageType`, `from` as a bare MRI, `imDisplayName`,
+  `composeTime`), `isRead` and the read position `consumptionHorizon`; and
+  `teams` with their channels, which are not read: only 1:1, group and meeting
+  chats are.
 - chatsvc `users/ME/conversations/<id>/messages`: `messages`, newest first,
   each with `messagetype`, `content` (HTML for RichText/Html), `from` (a URL
   ending in the sender's MRI, `8:orgid:<object id>`), `imdisplayname`,
@@ -36,6 +38,18 @@ LINK_PREFIX = "https://teams.microsoft.com/l/"
 
 
 @dataclass(frozen=True)
+class LastMessage:
+    """Who wrote a chat's newest message, of any type, as last_message() read it."""
+
+    id: str
+    sender_name: str
+    # Written by the reader.
+    mine: bool
+    # One of TEXT_TYPES: what someone wrote, not a call, a join or a rename.
+    text: bool
+
+
+@dataclass(frozen=True)
 class Conversation:
     """One chat in the reader's chat list, as conversations() read it."""
 
@@ -51,6 +65,8 @@ class Conversation:
     unread: bool = False
     # The read position: what arrived after it is unread. None when Teams gives none, and then all of it is.
     read_at: datetime | None = None
+    # The newest message, sent at last_message_at. None when the chat list does not say who wrote it.
+    last: LastMessage | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +83,19 @@ class Message:
     # Written by the reader.
     mine: bool
     mentions_me: bool
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """A 1:1 chat whose newest message, a text from the other person, the reader has not answered (waiting()).
+
+    Who wrote it and when: conversation.last and conversation.last_message_at.
+    """
+
+    conversation: Conversation
+    # That message's text, "" when it is not stored: never fetched (the chat
+    # was read before a sync saw it unread), or expired.
+    text: str
 
 
 @dataclass(frozen=True)
@@ -111,10 +140,29 @@ def conversations(me: dict, mri: str, now: datetime) -> list[Conversation]:
             if kind == "meeting" and (last is None or last < now - timedelta(days=MEETING_DAYS)):
                 continue
             out.append(Conversation(str(c["id"]), kind, (c.get("title") or "").strip(), last, c.get("tenantId") or None,
-                                    c.get("isRead") is False, _horizon(c)))
+                                    c.get("isRead") is False, _horizon(c), last_message(c.get("lastMessage"), mri)))
     except (AttributeError, TypeError) as e:
         raise ValueError(f"the chat list holds a field of an unexpected type: {e}") from None
     return out
+
+
+def last_message(raw, me: str) -> LastMessage | None:
+    """Who wrote `raw`, a chat list's `lastMessage` or a message of a page of messages; `me` is the reader's MRI.
+
+    Takes either spelling: the chat list's camelCase with a bare MRI in
+    `from`, or the chat service's lower case with a URL ending in one. None
+    when `raw` is not an object, or names no sender or no id. Raises
+    AttributeError or TypeError on a field of an unexpected type, as the
+    callers' shape checks expect.
+    """
+    if not isinstance(raw, dict):
+        return None
+    sender = (raw.get("from") or "").rsplit("/", 1)[-1]
+    if not sender or not raw.get("id"):
+        return None
+    kind = raw.get("messageType") or raw.get("messagetype")
+    name = raw.get("imDisplayName") or raw.get("imdisplayname") or ""
+    return LastMessage(str(raw["id"]), name.strip(), sender == me, kind in TEXT_TYPES)
 
 
 def messages(conversation_id: str, page: dict, me: str) -> list[Message]:
@@ -188,6 +236,25 @@ def unread(convs: list[Conversation], msgs: list[Message]) -> list[Unread]:
         if ms:
             out.append(Unread(c, ms))
     return sorted(out, key=lambda u: u.messages[-1].sent_at, reverse=True)
+
+
+def waiting(convs: list[Conversation], msgs: list[Message], now: datetime, after: timedelta,
+            within: timedelta) -> list[Waiting]:
+    """The 1:1 chats of `convs` waiting for the reader's reply as of `now`, the longest waiting first.
+
+    One is waiting when its newest message is a text the other person wrote
+    more than `after` and less than `within` before `now`, read or not. A
+    call or anything else after that text means they have talked since. A
+    chat unread() lists is left out: it is listed there. `msgs` are the
+    stored messages, for the text.
+    """
+    listed = {u.conversation.id for u in unread(convs, msgs)}
+    stored = {(m.conversation_id, m.id): m.text for m in msgs}
+    out = [Waiting(c, stored.get((c.id, c.last.id), ""))
+           for c in convs
+           if c.kind == "1:1" and c.id not in listed and c.last is not None and c.last.text and not c.last.mine
+           and c.last_message_at is not None and now - within < c.last_message_at < now - after]
+    return sorted(out, key=lambda w: (w.conversation.last_message_at, w.conversation.id))
 
 
 def to_me(c: Conversation, m: Message) -> bool:

@@ -27,6 +27,7 @@ from readers_digest.digest import (
     sender_name,
     stale_days_shown,
     stale_heading,
+    waited,
 )
 from readers_digest.meetings import Meeting
 from readers_digest.rules import Action
@@ -186,7 +187,7 @@ def summary(v: View) -> str:
 
 def _actions(d: Digest) -> frozenset[str]:
     """New tickets, each opening of a section's ticket, each new reminder, mail threads for the reader
-    (mail_group 0), unread Teams chats, failed reads.
+    (mail_group 0), unread Teams chats and those waiting for a reply, failed reads.
 
     A mail thread's action names its latest mail too, so a mail that becomes its latest is a new action;
     one read late, dated before the latest, is not.
@@ -198,6 +199,9 @@ def _actions(d: Digest) -> frozenset[str]:
                for _, _, xs in d.mail for x in xs if mail_group(x, d.tags.get(x.key)) == 0)
     if d.teams_enabled:
         out.update(f"teams {review_key(u)}" for u in d.teams_unread)
+        # Named by the message waited on, so a newer unanswered one is a new action.
+        out.update(f"teams waiting {w.conversation.id} {w.conversation.last.id}"
+                   for w in d.teams_waiting if w.conversation.last)
     for name, st in (("mail", d.mail_runs), ("teams", d.teams_runs)):
         if st.failed and (name == "mail" or d.teams_enabled):
             out.add(f"{name} failed {st.last_error_at.isoformat()}")
@@ -395,10 +399,16 @@ def _reply(x: Thread, tag: Tag | None) -> Reply | None:
 
 
 def _teams(d: Digest, t) -> Page:
-    """What Teams marks unread, by conversation, with the review's tag and draft."""
+    """What Teams marks unread, by conversation, with the review's tag and draft; then the 1:1 chats waiting for
+    the reader's reply. The page's count is the unread ones."""
     rows = tuple(_unread_row(u, d, t) for u in d.teams_unread)
-    title = "Unread in Teams" if d.teams_runs.last_ok_at else "Teams not read yet"
-    return Page("teams", "Teams", "system-users-symbolic", (Group(title, rows),), len(rows))
+    if not d.teams_runs.last_ok_at:
+        return Page("teams", "Teams", "system-users-symbolic", (Group("Teams not read yet", rows),), len(rows))
+    waiting = tuple(Row(title=f"{clean(d.teams_titles.get(w.conversation.id, w.conversation.title))} · 1:1",
+                        subtitle=waited(w, t), link=link(w.conversation))
+                    for w in d.teams_waiting)
+    return Page("teams", "Teams", "system-users-symbolic",
+                (Group("Unread in Teams", rows), Group("Waiting for your reply", waiting)), len(rows))
 
 
 def _unread_row(u: Unread, d: Digest, t) -> Row:

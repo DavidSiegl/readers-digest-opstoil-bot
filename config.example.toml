@@ -192,3 +192,6 @@ about = "Alex runs the database team's on-call and owns the backup service."
 # proxy = "http://proxy.example.com:3128"   # default: $HTTPS_PROXY, else none
 # locale = "en-GB"
 # timezone = "Europe/London"
+# A 1:1 chat whose last message, from the other person, is unanswered this many hours (and newer than
+# [digest] window_days) is listed under "Waiting for your reply in Teams", read or not.
+# reply_after_hours = 4

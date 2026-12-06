@@ -133,6 +133,47 @@ def test_the_reader_lets_only_reads_through_to_the_chat_service(web):
     assert re.match(web.CHATSVC, CHATS)
 
 
+class Service:
+    """A browser context whose requests get `replies` in turn, each a (status, JSON) pair, and record their URLs."""
+
+    def __init__(self, *replies):
+        self.replies, self.urls = list(replies), []
+        self.request = self
+
+    def get(self, url, headers, timeout):
+        self.urls.append(url)
+        code, body = self.replies.pop(0)
+        return ns(ok=code == 200, status=code, json=lambda: body)
+
+
+def test_the_newest_message_of_a_chat_is_one_page_of_one(web):
+    from readers_digest.teams.chat import Conversation, LastMessage
+    c, me = Conversation("19:a@x", "1:1", "", at(5)), "8:orgid:me"
+    ctx = Service((200, {"messages": [{"id": "9", "messagetype": "Text", "from": "https://x/contacts/8:orgid:bob",
+                                       "imdisplayname": "Bob"}]}), (200, {"messages": []}), (500, None), (200, []))
+    assert web._last(ctx, "https://chats", {}, c, me) == LastMessage("9", "Bob", False, True)
+    assert ctx.urls[0].startswith("https://chats/users/ME/conversations/19%3Aa%40x/messages?") \
+        and ctx.urls[0].endswith("&pageSize=1")
+    assert web._last(ctx, "https://chats", {}, c, me) is None
+    with pytest.raises(web.TeamsError, match="500"):
+        web._last(ctx, "https://chats", {}, c, me)
+    with pytest.raises(web.TeamsError, match="not an object"):
+        web._last(ctx, "https://chats", {}, c, me)
+
+
+def test_only_a_recent_1to1_chat_the_chat_list_names_no_sender_for_is_asked(web):
+    from readers_digest.teams.chat import Conversation, LastMessage
+    known = LastMessage("1", "Bob", False, True)
+    one, now = Conversation("a", "1:1", "", at(5)), at(6)
+    ctx, skipped = Service((200, {"messages": [{"id": "9", "from": "8:orgid:bob"}]}), (500, None)), []
+    for c in (Conversation("g", "group", "", at(5)), Conversation("k", "1:1", "", at(5), last=known),
+              Conversation("q", "1:1", "", None), Conversation("o", "1:1", "", now - web.timedelta(days=31))):
+        assert web._with_last(ctx, "https://chats", {}, c, "8:orgid:me", now, skipped) is c
+    assert web._with_last(ctx, "https://chats", {}, one, "8:orgid:me", now, skipped).last.id == "9"
+    assert web._with_last(ctx, "https://chats", {}, one, "8:orgid:me", now, skipped) is one
+    assert skipped == ["1:1 a: the chat service answered 500"]
+
+
 def test_after_the_web_tests_web_is_as_before():
     # Runs after the tests above, in file order: Playwright missing here means web is not importable.
     try:

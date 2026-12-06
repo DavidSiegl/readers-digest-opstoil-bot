@@ -11,7 +11,7 @@ from readers_digest.config import parse
 from readers_digest.digest import collect
 from readers_digest.gui import model
 from readers_digest.store import Mail, Source, Store
-from readers_digest.teams.chat import Conversation, Message
+from readers_digest.teams.chat import Conversation, LastMessage, Message
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 SINCE = NOW - timedelta(days=1)
@@ -233,6 +233,22 @@ def test_teams_page_only_when_enabled(tmp_path):
     assert row.link.startswith("https://teams.microsoft.com/l/chat/")
     assert p.count == 1
     assert "unread in Teams" in model.summary(v)
+
+
+def test_teams_page_lists_chats_waiting_for_a_reply_after_the_unread_ones(tmp_path):
+    cfg = _cfg(teams=True)
+    with Store(tmp_path / "t.db", cfg.rules) as s:
+        sent = NOW - timedelta(days=1)
+        s.record_teams([Conversation("19:w@x", "1:1", "Pat", sent, None, False, None,
+                                     LastMessage("m9", "Pat", False, True))], [])
+        s.mark_ok(Source.TEAMS, NOW)
+        v = _view(s, cfg)
+    p = _page(v, "teams")
+    assert [g.title for g in p.groups] == ["Unread in Teams", "Waiting for your reply"]
+    (row,) = p.groups[1].rows
+    assert (row.title, row.subtitle) == ("Pat · 1:1", "24.11. 12:00 · Pat")
+    assert p.count == 0
+    assert "teams waiting 19:w@x m9" in v.actions
 
 
 def test_failed_sync_is_a_banner_and_an_action(store):

@@ -8,7 +8,7 @@ from conftest import ALERT_REMINDER_RULE, ALERT_RULE, CONFIG, at, mail, make_con
 
 from readers_digest.digest import collect, format_digest
 from readers_digest.store import SCHEMA_VERSION, Cursor, Snooze, Source, Store, Tag, Ticket
-from readers_digest.teams.chat import Conversation, Message
+from readers_digest.teams.chat import Conversation, LastMessage, Message
 
 
 def test_two_replies_to_one_mail_share_its_thread_id_and_it_is_stored(store):
@@ -202,7 +202,9 @@ def test_a_head_from_a_tickets_folder_is_not_added_to_the_same_mail_stored_from_
 
 
 # The columns each schema version added, as (table, column), newest first.
-ADDED_COLUMNS = {14: (("message", "actions"), ("ticket", "actions")), 13: (("message", "calendar"),),
+ADDED_COLUMNS = {15: tuple(("teams_conversation", c) for c in ("last_id", "last_sender_name", "last_mine",
+                                                              "last_text")),
+                 14: (("message", "actions"), ("ticket", "actions")), 13: (("message", "calendar"),),
                  12: (("message", "assignee"), ("ticket", "assignee")), 11: (("run", "error_wants_login"),),
                  10: (("message", "section"), ("ticket", "section")),
                  6: (("message", "gone"),),
@@ -469,8 +471,8 @@ def test_a_failure_wants_a_login_until_a_later_attempt_says_otherwise(store):
     assert not store.last_runs(Source.TEAMS).needs_login
 
 
-def conv(cid="c1", unread=True, read_at=None):
-    return Conversation(cid, "1:1", "", at(5), None, unread, read_at)
+def conv(cid="c1", unread=True, read_at=None, last=None):
+    return Conversation(cid, "1:1", "", at(5), None, unread, read_at, last)
 
 
 def msg(cid, mid, day, text="hi"):
@@ -484,6 +486,23 @@ def test_record_teams_replaces_the_chat_list(store):
     assert [c.id for c in convs] == ["c1"]
     assert [m.id for m in msgs] == ["1", "3"]
     assert store.teams_latest() == {"c1": at(3)}
+
+
+def test_record_teams_keeps_who_wrote_each_chats_newest_message(store):
+    last = LastMessage("9", "Bob", False, True)
+    store.record_teams([conv("c1", last=last), conv("c2")], [])
+    assert {c.id: c.last for c in store.teams()[0]} == {"c1": last, "c2": None}
+
+
+def test_a_version_14_db_knows_no_chats_newest_message_until_the_next_sync(tmp_path, cfg):
+    db, last = tmp_path / "state.db", LastMessage("9", "Bob", True, False)
+    with Store(db, cfg.rules) as s:
+        s.record_teams([conv("c1")], [])
+    downgrade(db, 14)
+    with Store(db, cfg.rules) as s:
+        assert [c.last for c in s.teams()[0]] == [None]
+        s.record_teams([conv("c1", last=last)], [])
+        assert [c.last for c in s.teams()[0]] == [last]
 
 
 def test_expire_text_keeps_unread_teams_messages(store):
