@@ -732,15 +732,18 @@ class Store:
         """Mail of tickets folders that no rule matched, sent at or after `since` (all when None), newest first."""
         return self._of_kind(Kind.UNPARSED, since)
 
-    def thread_of(self, message_id: str) -> list[Mail]:
-        """The stored mail `message_id` (angle brackets included), gone or not, with the other mail of its thread in
-        its folder (Mail.thread_id) that is not gone; oldest first, as digest.threads orders them. [] when no mail
-        `message_id` is stored."""
+    def thread_of(self, message_id: str) -> tuple[Mail, list[Mail]] | None:
+        """The stored mail `message_id` (angle brackets included), gone or not, and the mail of its thread in its
+        folder (Mail.thread_id) that is not gone, as the digest sees the thread: oldest first, as digest.threads
+        orders them, holding the mail itself unless it is gone (mark_gone). None when no mail `message_id` is
+        stored."""
+        row = self.con.execute("SELECT * FROM message WHERE message_id = ?", (message_id,)).fetchone()
+        if row is None:
+            return None
         rows = self.con.execute(
-            "SELECT o.* FROM message m JOIN message o ON o.account = m.account AND o.folder = m.folder"
-            " AND o.thread_id = m.thread_id AND (NOT o.gone OR o.message_id = m.message_id)"
-            " WHERE m.message_id = ? ORDER BY o.sent_at, o.message_id", (message_id,))
-        return [_mail(r) for r in rows]
+            "SELECT * FROM message WHERE account = ? AND folder = ? AND thread_id = ? AND NOT gone"
+            " ORDER BY sent_at, message_id", (row["account"], row["folder"], row["thread_id"]))
+        return _mail(row), [_mail(r) for r in rows]
 
     def _of_kind(self, kind: Kind, since: datetime | None) -> list[Mail]:
         rows = self.con.execute(

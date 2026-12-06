@@ -270,7 +270,7 @@ readers-digest show      # prints the digest and writes digest.md
 |---|---|
 | `sync` | Read new mail from every account (and Teams, if enabled) into the state db. An account whose login fails does not stop the others. |
 | `show` | Print the digest and write `digest.md` next to the state db. `--notify` sends a desktop notification for what is new; `--all` ignores focus; `--json` prints it as JSON instead (below). |
-| `mail MESSAGE-ID` | Print one stored mail whole: its headers, its kept text or why none is kept, and its thread's review tag and draft. `--json` prints it as JSON. Reads only the state db; exit 1 when no such mail is stored. |
+| `mail MESSAGE-ID` | Print one stored mail whole: its headers, its kept text or why none is kept, and its thread's review tag and draft. `--json` prints it as JSON. Reads the state db, never the mailbox, so it shows a mail as the last sync left it; exit 1 when no such mail is stored. |
 | `review` | Send the mail and chats not reviewed yet to `[review] command`, store a tag for each, write `review.md`. |
 | `match SUBJECT` | Say which rule reads a subject and what it reads; exit 1 when none does. `--from` gives the sender, `--body TEXT` or `--body-file PATH` the body for `body` patterns. |
 | `unparsed` | List the unparsed mail of tickets folders by sender, grouped by the words its subjects start with, largest group first, for writing the rules it lacks. `--days N` looks at the last N days only; `--suggest` adds a `[[rule]]` to start from after each group, with how many of its subjects that rule matches. |
@@ -287,21 +287,23 @@ readers-digest show      # prints the digest and writes digest.md
 ### JSON for scripts
 
 `show --json` and `mail --json` print objects with a `version`, which goes up only when a field is renamed, removed or
-changes meaning. Times are ISO 8601 in the local zone with its offset; a field that can be empty is `null`, never
+changes meaning. Times are ISO 8601 in the local zone with its offset; a field that can be absent is `null`, never
 missing. Keys are those of the window and the review: `ticket:<tracker>:<id>`, `mail:<account>:<folder>:<thread>`,
 `teams:<conversation>:<message>`. A tag is `{"act", "kind", "summary", "draft"}`, or `null` when the thread is not
 reviewed or a mail came since.
 
 `show --json` holds `tickets` (each ticket once, with `new`, `changed`, `stale`, `closed` and `snoozed` as fields),
 `mail` (threads with their mails' headers and tag), `teams` and `teams_waiting` (`null` with Teams off), `meetings`,
-`sources`, `hidden` and `unparsed`. A waybar module saying "3 for you, 1 stale":
+`sources`, `hidden` and `unparsed`. A waybar module saying "3 for you, 1 stale", counting what the window lists
+first (mail flagged, or tagged for you and not answered) and the Teams chats tagged for you:
 
 ```sh
 readers-digest show --json | jq -r '
-  "\([.mail[], (.teams // [])[] | select(.tag.act == "me")] | length) for you, \([.tickets[] | select(.stale)] | length) stale"'
+  "\([.mail[] | select(.flagged or (.tag.act == "me" and (.answered | not)))] + [(.teams // [])[] | select(.tag.act == "me")] | length) for you, \([.tickets[] | select(.stale)] | length) stale"'
 ```
 
-`mail --json` holds `mail` (headers, `text`, and `text_note` saying why `text` is `null`), `thread_key` and `tag`:
+`mail --json` holds `mail` (headers, `text`, `text_note` saying why `text` is `null`, and `gone`, true when the
+mail has left its folder), `thread_key` and `tag`:
 
 ```sh
 readers-digest mail '<abc@example.com>' --json | jq -r '.tag.draft // "no draft"'

@@ -8,11 +8,14 @@ Rules every object here keeps, for a script to rely on:
 - VERSION stays while fields are only added; renaming or removing a field,
   or changing what one means, raises it.
 - Keys are the ones the window, the notifier and review use (Ticket.key,
-  Thread.key, teams.chat.review_key).
+  Thread.key, teams.chat.review_key), and a waiting chat's is review_key's
+  form naming the message waited on.
 
 README's "JSON for scripts" shows the shape by example.
 """
 
+import json
+import re
 from datetime import datetime, tzinfo
 
 from readers_digest.config import Role
@@ -52,16 +55,28 @@ def digest(d: Digest, tz: tzinfo | None = None) -> dict:
     }
 
 
-def mail(m: Mail, thread_key: str, tag: Tag | None, tz: tzinfo | None = None) -> dict:
-    """`m` whole, as the object `mail --json` prints: its headers, its text, and `tag`, the review's tag of its
-    thread, whose key is `thread_key`; times in `tz` (None: the local zone).
+def mail(m: Mail, gone: bool, thread_key: str, tag: Tag | None, tz: tzinfo | None = None) -> dict:
+    """`m` whole, as the object `mail --json` prints: its headers, its text, whether it is `gone` from its folder
+    (Store.mark_gone), and `tag`, the review's tag of its thread, whose key is `thread_key`; times in `tz` (None:
+    the local zone).
 
     `mail.text` is the kept text; when it is null, `mail.text_note` says why
     (text_note).
     """
     return {"version": VERSION,
-            "mail": _mail(m, tz) | {"text": m.body_text, "text_note": text_note(m)},
+            "mail": _mail(m, tz) | {"text": m.body_text, "text_note": text_note(m), "gone": gone},
             "thread_key": thread_key, "tag": _tag(tag)}
+
+
+def dumps(obj: dict) -> str:
+    """`obj` as indented JSON, non-ASCII text as itself but C1 controls and DEL escaped as \\u00XX like the C0
+    ones, so that printing it sends no escape sequence someone else wrote to a terminal (digest.clean)."""
+    return _C1.sub(lambda c: f"\\u{ord(c[0]):04x}", json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+# The characters json.dumps leaves raw with ensure_ascii=False that a terminal may act on. They occur only inside
+# strings, where \u00XX means the same.
+_C1 = re.compile("[\x7f-\x9f]")
 
 
 def text_note(m: Mail) -> str | None:
@@ -141,5 +156,6 @@ def _unread(u: Unread, d: Digest, tz: tzinfo | None) -> dict:
 def _waiting(w: Waiting, d: Digest, tz: tzinfo | None) -> dict:
     c, last = w.conversation, w.conversation.last
     assert last is not None, "teams.chat.waiting lists only chats with one"
+    # review_key's form (teams.chat.review_key), naming the message waited on.
     return {"key": f"teams:{c.id}:{last.id}", "id": c.id, "title": d.teams_titles.get(c.id, c.title),
             "sender": last.sender_name, "sent_at": _time(last.sent_at, tz), "text": w.text or None}

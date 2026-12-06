@@ -721,9 +721,10 @@ def test_prune_drops_a_snooze_whose_ticket_is_gone(tmp_path):
         assert s.snoozes() == {}
 
 
-def test_thread_of_gives_a_mail_with_the_rest_of_its_thread_in_its_folder_less_mail_gone(store):
+def test_thread_of_gives_a_mail_gone_or_not_and_its_thread_in_its_folder_less_mail_gone(store):
     store.record([*thread(3), mail("Plan", at(1), "<other@x>", folder="Later")])
     store.mark_gone("work", "INBOX", at(1), ["<t0@x>", "<t2@x>"])
-    assert [m.message_id for m in store.thread_of("<t2@x>")] == ["<t0@x>", "<t2@x>"]
-    assert [m.message_id for m in store.thread_of("<t1@x>")] == ["<t0@x>", "<t1@x>", "<t2@x>"]
-    assert store.thread_of("<nope@x>") == []
+    for mid in ("<t2@x>", "<t1@x>"):
+        m, mails = store.thread_of(mid)
+        assert m.message_id == mid and [x.message_id for x in mails] == ["<t0@x>", "<t2@x>"]
+    assert store.thread_of("<nope@x>") is None

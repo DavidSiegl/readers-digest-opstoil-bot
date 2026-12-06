@@ -6,7 +6,6 @@ notifier, the review, writing a file); 2 a usage error (argparse's own).
 
 import argparse
 import importlib.util
-import json
 import os
 import sys
 from collections.abc import Callable
@@ -30,7 +29,16 @@ from readers_digest import config as config_
 from readers_digest import review as review_
 from readers_digest import unparsed as unparsed_
 from readers_digest.config import Config, ConfigError
-from readers_digest.digest import Thread, collect, format_digest, md, previous_working_day, thread_tag
+from readers_digest.digest import (
+    Thread,
+    clean,
+    clean_text,
+    collect,
+    format_digest,
+    md,
+    previous_working_day,
+    thread_tag,
+)
 from readers_digest.imap import SourceError
 from readers_digest.store import Source, Store, Ticket, default_path
 from readers_digest.teams import commands as teams_cmds
@@ -277,7 +285,7 @@ def show(store: Store, cfg: Config, out: Path, since: datetime | None, focus_onl
         print(f"readers-digest: cannot write {out}: {e}", file=sys.stderr)
         return EXIT_FAILED
     if not quiet:
-        print(json.dumps(as_json.digest(d), ensure_ascii=False, indent=2) + "\n" if as_json_ else text, end="")
+        print(as_json.dumps(as_json.digest(d)) + "\n" if as_json_ else text, end="")
     if not notify_:
         return EXIT_OK
     line, keys = notify.decide(store, cfg, since, now)
@@ -294,26 +302,33 @@ def show(store: Store, cfg: Config, out: Path, since: datetime | None, focus_onl
 
 def mail(store: Store, message_id: str, as_json_: bool) -> int:
     """Print the stored mail `message_id` whole, with its thread's review tag (digest.thread_tag) and draft, as
-    text or (as_json_) as as_json.mail's JSON; EXIT_FAILED, saying so on stderr, when no such mail is stored."""
-    mails = store.thread_of(message_id)
-    if not mails:
-        print(f"readers-digest: no mail {message_id} in the state db", file=sys.stderr)
+    text or (as_json_) as as_json.mail's JSON; EXIT_FAILED, saying so on stderr, when no such mail is stored.
+
+    Everything printed that someone else wrote is cleaned (digest.clean,
+    clean_text, as_json.dumps).
+    """
+    found = store.thread_of(message_id)
+    if found is None:
+        print(f"readers-digest: no mail {clean(message_id)} in the state db", file=sys.stderr)
         return EXIT_FAILED
-    x = Thread(tuple(mails))
-    m = next(m for m in mails if m.message_id == message_id)
-    tag = thread_tag(store, x)
+    m, mails = found
+    gone = all(x.message_id != m.message_id for x in mails)
+    # A thread all gone has no tag the digest could show; its key is still the mail's own thread's.
+    tag = thread_tag(store, Thread(tuple(mails))) if mails else None
+    key = Thread(tuple(mails) or (m,)).key
     if as_json_:
-        print(json.dumps(as_json.mail(m, x.key, tag), ensure_ascii=False, indent=2))
+        print(as_json.dumps(as_json.mail(m, gone, key, tag)))
         return EXIT_OK
     flags = ", ".join(f for f, on in (("answered", m.answered), ("flagged", m.flagged)) if on) or "none"
-    out = [f"From: {m.sender}", f"Date: {m.sent_at.astimezone().strftime('%Y-%m-%d %H:%M')}", f"Subject: {m.subject}",
-           f"Folder: {m.account}/{m.folder}", f"Message-ID: {m.message_id}", f"Flags: {flags}", "",
-           m.body_text if m.body_text is not None else f"(text not kept: {as_json.text_note(m)})", ""]
+    out = [f"From: {clean(m.sender)}", f"Date: {m.sent_at.astimezone().strftime('%Y-%m-%d %H:%M')}",
+           f"Subject: {clean(m.subject)}", f"Folder: {clean(m.account)}/{clean(m.folder)}"
+           + (" (gone from it)" if gone else ""), f"Message-ID: {clean(m.message_id)}", f"Flags: {flags}", "",
+           clean_text(m.body_text) if m.body_text is not None else f"(text not kept: {as_json.text_note(m)})", ""]
     if tag is None:
         out.append("Review: not reviewed, or a newer mail came since")
     else:
-        out.append(f"Review: {tag.act}, {tag.kind}: {tag.summary}")
-        out += ["", "Draft:", tag.draft] if tag.draft else []
+        out.append(f"Review: {clean(tag.act)}, {clean(tag.kind)}: {clean(tag.summary)}")
+        out += ["", "Draft:", clean_text(tag.draft)] if tag.draft else []
     print("\n".join(out))
     return EXIT_OK
 

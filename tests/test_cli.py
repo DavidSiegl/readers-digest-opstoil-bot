@@ -573,7 +573,7 @@ def test_mail_json_has_the_text_and_the_thread_s_key_and_tag(home, known_store, 
     assert main(home, "mail", "<t0@x>", "--json") == 0
     out = json.loads(capsys.readouterr().out)
     assert out["version"] == 1 and out["thread_key"] == mail_key("<t0@x>")
-    assert out["mail"]["text"] == "the plan" and out["mail"]["text_note"] is None
+    assert out["mail"]["text"] == "the plan" and out["mail"]["text_note"] is None and out["mail"]["gone"] is False
     assert datetime.fromisoformat(out["mail"]["sent_at"]) == at(9)
     assert out["tag"]["draft"] == "Here it is."
 
@@ -593,3 +593,31 @@ def test_mail_exits_1_when_no_such_mail_is_stored(home, known_store, capsys):
     assert main(home, "mail", "<nope@x>") == 1
     captured = capsys.readouterr()
     assert captured.out == "" and "no mail <nope@x> in the state db" in captured.err
+
+
+def test_mail_strips_controls_from_what_others_wrote_and_keeps_the_body_s_lines(home, cfg, capsys):
+    with Store(home / "db" / "state.db", cfg.rules) as s:
+        s.record([mail("Hi\x1b[2J\x9b31m", at(9), "<esc@x>", folder="INBOX", sender="Eve\x1b]52;c;eA==\x07",
+                       body="line 1\r\n\x1b]8;;https://evil\x07line\t2\x9b")])
+    assert main(home, "mail", "<esc@x>") == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\x07" not in out and "\x9b" not in out
+    assert "From: Eve ]52;c;eA==\n" in out and "Subject: Hi [2J 31m\n" in out
+    assert "\n\nline 1\n]8;;https://evilline\t2\n\n" in out
+    assert main(home, "mail", "<esc@x>", "--json") == 0
+    raw = capsys.readouterr().out
+    assert "\x1b" not in raw and "\x9b" not in raw and "\\u009b" in raw
+    assert json.loads(raw)["mail"]["subject"] == "Hi\x1b[2J\x9b31m"
+
+
+def test_mail_says_a_mail_gone_from_its_folder_is_gone_and_keeps_its_thread_s_tag(home, known_store, cfg, capsys):
+    later = thread(3, first=9)[2]
+    with Store(known_store, cfg.rules) as s:
+        s.record([later])
+        s.mark_gone("work", "INBOX", at(9), ["<t0@x>", "<t1@x>"])
+    assert main(home, "mail", "<t2@x>") == 0
+    out = capsys.readouterr().out
+    assert "Folder: work/INBOX (gone from it)\n" in out and "Review: me, request" in out
+    assert main(home, "mail", "<t2@x>", "--json") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["mail"]["gone"] is True and out["tag"]["act"] == "me" and out["thread_key"] == mail_key("<t0@x>")
