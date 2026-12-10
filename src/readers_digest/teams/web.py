@@ -100,10 +100,19 @@ def profile_dir(db: Path) -> Path:
 
 
 def last_login(db: Path) -> datetime | None:
-    """When teams-login last succeeded for the state db at `db`; None if it never has."""
+    """When teams-login last succeeded for the state db at `db`; None if it never has.
+
+    A login mark whose time no datetime can hold (a clock far off, a file
+    restored with a bad mtime) also gives None, as a new teams-login mends
+    it. Raises OSError when the profile cannot be read.
+    """
     try:
-        return datetime.fromtimestamp((profile_dir(db) / LOGIN_MARK).stat().st_mtime, UTC)
+        t = (profile_dir(db) / LOGIN_MARK).stat().st_mtime
     except FileNotFoundError:
+        return None
+    try:
+        return datetime.fromtimestamp(t, UTC)
+    except (ValueError, OverflowError, OSError):  # OSError: EOVERFLOW from gmtime
         return None
 
 

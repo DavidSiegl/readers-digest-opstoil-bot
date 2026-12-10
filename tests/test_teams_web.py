@@ -64,6 +64,39 @@ def test_sync_marks_a_failure_for_want_of_a_login_as_wanting_one(web, store, tmp
     assert failing_sync(web, store, tmp_path, monkeypatch, at(1), web.NotLoggedIn("Microsoft wants the password"))
 
 
+def test_sync_records_a_profile_it_cannot_read_as_a_teams_failure(web, store, tmp_path, monkeypatch):
+    def unreadable(db):
+        raise PermissionError(13, "Permission denied", str(db))
+
+    monkeypatch.setattr(web, "last_login", unreadable)
+    assert commands.sync(store, tmp_path / "state.db", TeamsSettings()) != 0
+    st = store.last_runs(Source.TEAMS)
+    assert st.failed and not st.needs_login and st.last_error.startswith("cannot read the Teams profile: ")
+    assert "Permission denied" in st.last_error
+
+
+# datetime.fromtimestamp refuses each of these differently on Linux x86_64:
+# ValueError (past year 9999), OSError EOVERFLOW (past what gmtime takes),
+# OverflowError (past time_t).
+@pytest.mark.parametrize("mtime", [4e11, 1e17, 1e19])
+def test_a_login_mark_whose_time_no_datetime_holds_counts_as_no_login(web, store, tmp_path, monkeypatch, mtime):
+    mark = web.profile_dir(tmp_path / "state.db") / web.LOGIN_MARK
+    mark.parent.mkdir(parents=True)
+    mark.write_text("x")
+    # The mark's stat is faked rather than its mtime set with os.utime: ext4
+    # clamps a timestamp past 2446 to that year, so on the CI agent the file
+    # kept a time datetime could hold and the case went untested.
+    real_stat = web.Path.stat
+    monkeypatch.setattr(
+        web.Path,
+        "stat",
+        lambda p, **kw: types.SimpleNamespace(st_mtime=mtime) if p == mark else real_stat(p, **kw),
+    )
+    assert web.last_login(tmp_path / "state.db") is None
+    assert commands.sync(store, tmp_path / "state.db", TeamsSettings()) != 0
+    assert store.last_runs(Source.TEAMS).needs_login
+
+
 def test_sync_marks_any_other_failure_as_wanting_no_login(web, store, tmp_path, monkeypatch):
     assert not failing_sync(web, store, tmp_path, monkeypatch, at(1), web.TeamsError("Teams did not load"))
     assert not failing_sync(web, store, tmp_path, monkeypatch, at(1), OSError("profile locked"))

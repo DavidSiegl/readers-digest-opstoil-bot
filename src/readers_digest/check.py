@@ -110,6 +110,6 @@ def _teams(db: Path) -> Iterator[Line]:
         yield "teams: login", failure_line(e)
         return
     if login is None:
-        yield "teams: login", "no Teams login yet: run readers-digest teams-login"
+        yield "teams: login", "no usable Teams login: run readers-digest teams-login"
     else:
         yield f"teams: login, last on {login.astimezone():%Y-%m-%d %H:%M}", None
