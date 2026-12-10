@@ -453,7 +453,7 @@ def test_check_fails_a_review_command_not_on_path_without_running_it(home):
            " `playwright install chromium`"),
     (FakeWeb(chromium=False), "FAIL teams: Chromium: not installed: run `playwright install chromium`"),
     (FakeWeb(chromium=FakeWeb.PlaywrightError("driver gone")), "FAIL teams: Chromium: driver gone"),
-    (FakeWeb(login=None), "FAIL teams: login: no Teams login yet: run readers-digest teams-login"),
+    (FakeWeb(login=None), "FAIL teams: login: no usable Teams login: run readers-digest teams-login"),
     # Playwright's node driver missing or not executable: subprocess raises OSError, not a PlaywrightError.
     (FakeWeb(chromium=FileNotFoundError("no node")), "FAIL teams: Chromium: no node"),
     (FakeWeb(login=PermissionError("profile unreadable")), "FAIL teams: login: profile unreadable"),

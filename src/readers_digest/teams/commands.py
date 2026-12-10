@@ -42,7 +42,7 @@ def sync(store: Store, db: Path, settings: TeamsSettings) -> int:
     except OSError as e:
         return failed(f"cannot read the Teams profile: {failure_line(e)}")
     if login_at is None:
-        return failed("no Teams login yet: run readers-digest teams-login", error_wants_login=True)
+        return failed("no usable Teams login: run readers-digest teams-login", error_wants_login=True)
     try:
         stored, _ = store.teams()
         convs, msgs, acts, skipped = web.read(db, settings, store.teams_latest(), {c.id: c for c in stored},

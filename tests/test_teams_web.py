@@ -75,7 +75,11 @@ def test_sync_records_a_profile_it_cannot_read_as_a_teams_failure(web, store, tm
     assert "Permission denied" in st.last_error
 
 
-def test_a_login_mark_whose_time_no_datetime_holds_counts_as_no_login(web, tmp_path, monkeypatch):
+# datetime.fromtimestamp refuses each of these differently on Linux x86_64:
+# ValueError (past year 9999), OSError EOVERFLOW (past what gmtime takes),
+# OverflowError (past time_t).
+@pytest.mark.parametrize("mtime", [4e11, 1e17, 1e19])
+def test_a_login_mark_whose_time_no_datetime_holds_counts_as_no_login(web, store, tmp_path, monkeypatch, mtime):
     mark = web.profile_dir(tmp_path / "state.db") / web.LOGIN_MARK
     mark.parent.mkdir(parents=True)
     mark.write_text("x")
@@ -86,9 +90,11 @@ def test_a_login_mark_whose_time_no_datetime_holds_counts_as_no_login(web, tmp_p
     monkeypatch.setattr(
         web.Path,
         "stat",
-        lambda p, **kw: types.SimpleNamespace(st_mtime=4e11) if p == mark else real_stat(p, **kw),
+        lambda p, **kw: types.SimpleNamespace(st_mtime=mtime) if p == mark else real_stat(p, **kw),
     )
     assert web.last_login(tmp_path / "state.db") is None
+    assert commands.sync(store, tmp_path / "state.db", TeamsSettings()) != 0
+    assert store.last_runs(Source.TEAMS).needs_login
 
 
 def test_sync_marks_any_other_failure_as_wanting_no_login(web, store, tmp_path, monkeypatch):

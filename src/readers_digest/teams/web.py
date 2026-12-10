@@ -112,7 +112,7 @@ def last_login(db: Path) -> datetime | None:
         return None
     try:
         return datetime.fromtimestamp(t, UTC)
-    except (ValueError, OverflowError):
+    except (ValueError, OverflowError, OSError):  # OSError: EOVERFLOW from gmtime
         return None
 
 
