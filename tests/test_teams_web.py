@@ -75,13 +75,19 @@ def test_sync_records_a_profile_it_cannot_read_as_a_teams_failure(web, store, tm
     assert "Permission denied" in st.last_error
 
 
-def test_a_login_mark_whose_time_no_datetime_holds_counts_as_no_login(web, tmp_path):
-    import os
-
+def test_a_login_mark_whose_time_no_datetime_holds_counts_as_no_login(web, tmp_path, monkeypatch):
     mark = web.profile_dir(tmp_path / "state.db") / web.LOGIN_MARK
     mark.parent.mkdir(parents=True)
     mark.write_text("x")
-    os.utime(mark, (4e11, 4e11))
+    # The mark's stat is faked rather than its mtime set with os.utime: ext4
+    # clamps a timestamp past 2446 to that year, so on the CI agent the file
+    # kept a time datetime could hold and the case went untested.
+    real_stat = web.Path.stat
+    monkeypatch.setattr(
+        web.Path,
+        "stat",
+        lambda p, **kw: types.SimpleNamespace(st_mtime=4e11) if p == mark else real_stat(p, **kw),
+    )
     assert web.last_login(tmp_path / "state.db") is None
 
 
