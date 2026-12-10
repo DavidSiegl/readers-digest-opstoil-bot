@@ -28,7 +28,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from email.utils import getaddresses
+from email.utils import getaddresses, parseaddr
 from enum import StrEnum
 from string import Formatter
 from typing import NamedTuple
@@ -174,14 +174,20 @@ _BODY_GROUPS = {"title", "state", "category", "assignee"}
 def address(sender: str) -> str:
     """The address in `sender`, a From: header ("Name <addr>") or a bare address, lower-case.
 
-    A header naming several addresses, or none, gives the whole header,
-    stripped and lower-case, so no one of several decides alone.
+    A header naming several different addresses, or none that either
+    parser below can read, gives the whole header, stripped and
+    lower-case, so no one of several decides alone.
     """
-    # getaddresses, not parseaddr, which finds nothing in an unquoted
-    # "Bot, Tracker <…>"; getaddresses splits it at the comma too, but only
-    # one of the parts has an @.
-    addresses = [a for _, a in getaddresses([sender]) if "@" in a]
-    return addresses[0].lower() if len(addresses) == 1 else sender.strip().lower()
+    # getaddresses first: parseaddr finds nothing in an unquoted
+    # "Bot, Tracker <…>", which getaddresses splits at the comma into parts
+    # of which only one has an @. getaddresses in turn finds nothing in a
+    # comment holding a comma, "bot@x (Bot, Tracker)", which parseaddr reads.
+    addresses = {a.lower() for _, a in getaddresses([sender]) if "@" in a}
+    if len(addresses) == 1:
+        return addresses.pop()
+    if not addresses and "@" in (one := parseaddr(sender)[1]):
+        return one.lower()
+    return sender.strip().lower()
 
 
 def _check_rule(r: Rule) -> None:

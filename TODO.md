@@ -14,11 +14,13 @@ Features a fuller version could have; none is started.
 
 ## Open issues
 
-- **An unquoted "Last, First <addr>" shows as the whole header.**
-  `digest.sender_name` takes the name from `parseaddr`, which finds
-  nothing in such a From, so the digest and the window label it with the
-  raw header. Closed by reading the name the way `rules.address` reads
-  the address, from the one mailbox `getaddresses` finds an `@` in.
+- **An unquoted "Last, First `<addr>`" is read by the rules only.**
+  `digest.sender_name` and the window's reply (`gui/model.py`, `_reply`)
+  take the name and the address from `parseaddr`, which finds nothing in
+  such a From: the digest and the window label it with the raw header,
+  and the window offers no reply to a mail the rules match by its
+  address. Closed by one From reader that `rules.address` and both of
+  them share.
 - **An agent's pull request can reach the trusted node.** Auto-merge
   merges a pull request whatever files it changes, and the
   readers-digest-opstoil-bot-pypi job runs its Jenkinsfile's steps and

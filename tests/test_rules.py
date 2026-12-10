@@ -339,6 +339,9 @@ def test_the_states_the_example_rules_read_for_done_count_as_closed_and_the_othe
                                     "Bot, Tracker <bot@tracker.example> (Helpdesk)",
                                     "Tracker <@relay.example:bot@tracker.example>",
                                     '"Bot, Tracker" <bot@tracker.example>',
+                                    "bot@tracker.example (Bot, Tracker)",
+                                    "Bot (x, y) <bot@tracker.example>",
+                                    "Bot <bot@tracker.example>, Bot <BOT@tracker.example>",
                                     "bot@tracker.example"])
 def test_address_is_the_one_address_of_any_from_header(sender):
     assert address(sender) == "bot@tracker.example"
