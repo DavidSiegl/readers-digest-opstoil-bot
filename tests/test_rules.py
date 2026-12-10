@@ -2,7 +2,8 @@ import re
 
 import pytest
 
-from readers_digest.rules import Action, Kind, Rule, Rules
+from readers_digest import rules as rules_module
+from readers_digest.rules import Action, Kind, Rule, Rules, address
 
 
 def rule(name="r", pattern=r"^\[(?P<ticket>T-\d+)\] (?P<title>.*)$", **kw):
@@ -332,3 +333,23 @@ def test_the_states_the_example_rules_read_for_done_count_as_closed_and_the_othe
             "L3 issue closed", "L5 MR merged, gitlab.com", "L6 MR closed", "D3 resolved",
             "D4 status through an Updated event", "D6 batched", "C2 status to Done", "C5 single-event resolve, 2023"}
     assert {sample for sample, (*_, want) in TRACKER_MAILS.items() if example.digest.is_closed(want[4])} == done
+
+
+@pytest.mark.parametrize("sender", ["Bot, Tracker <BOT@tracker.example>",
+                                    "Bot, Tracker <bot@tracker.example> (Helpdesk)",
+                                    "Tracker <@relay.example:bot@tracker.example>",
+                                    '"Bot, Tracker" <bot@tracker.example>',
+                                    "bot@tracker.example"])
+def test_address_is_the_one_address_of_any_from_header(sender):
+    assert address(sender) == "bot@tracker.example"
+
+
+@pytest.mark.parametrize("sender", ["A <a@else.example>, B <B@tracker.example>", " no address "])
+def test_address_is_the_whole_header_without_exactly_one(sender):
+    assert address(sender) == sender.strip().lower()
+
+
+def test_fingerprint_changes_with_the_matcher(monkeypatch):
+    base = Rules([rule()]).fingerprint
+    monkeypatch.setattr(rules_module, "MATCHER_VERSION", rules_module.MATCHER_VERSION + 1)
+    assert Rules([rule()]).fingerprint != base

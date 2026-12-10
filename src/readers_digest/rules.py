@@ -28,11 +28,15 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from email.utils import parseaddr
+from email.utils import getaddresses
 from enum import StrEnum
 from string import Formatter
 from typing import NamedTuple
 from urllib.parse import quote
+
+# Raised whenever a change to match() itself, address() included, could change
+# its answer for some mail, so a store matches its mail again (Rules.fingerprint).
+MATCHER_VERSION = 2
 
 
 class Kind(StrEnum):
@@ -155,12 +159,12 @@ class Rules:
 
     @property
     def fingerprint(self) -> str:
-        """Changes whenever a change to the rules could change what match() returns for some mail."""
-        parts = [[r.name, r.subject.pattern, r.subject.flags, r.sender and r.sender.pattern,
-                  r.sender and r.sender.flags, r.kind, r.state, r.category, r.url, r.tracker,
-                  r.body and r.body.pattern, r.body and r.body.flags, r.section, r.actions]
-                 for r in self.rules]
-        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+        """Changes whenever a change to the rules or to match() (MATCHER_VERSION) could change its answer for a mail."""
+        each = [[r.name, r.subject.pattern, r.subject.flags, r.sender and r.sender.pattern,
+                 r.sender and r.sender.flags, r.kind, r.state, r.category, r.url, r.tracker,
+                 r.body and r.body.pattern, r.body and r.body.flags, r.section, r.actions]
+                for r in self.rules]
+        return hashlib.sha256(json.dumps([MATCHER_VERSION, each]).encode()).hexdigest()
 
 
 # The groups of a body pattern that Rules.match reads.
@@ -170,9 +174,14 @@ _BODY_GROUPS = {"title", "state", "category", "assignee"}
 def address(sender: str) -> str:
     """The address in `sender`, a From: header ("Name <addr>") or a bare address, lower-case.
 
-    A header in which parseaddr finds no address gives the whole header, stripped and lower-case.
+    A header naming several addresses, or none, gives the whole header,
+    stripped and lower-case, so no one of several decides alone.
     """
-    return parseaddr(sender)[1].lower() or sender.strip().lower()
+    # getaddresses, not parseaddr, which finds nothing in an unquoted
+    # "Bot, Tracker <…>"; getaddresses splits it at the comma too, but only
+    # one of the parts has an @.
+    addresses = [a for _, a in getaddresses([sender]) if "@" in a]
+    return addresses[0].lower() if len(addresses) == 1 else sender.strip().lower()
 
 
 def _check_rule(r: Rule) -> None:
