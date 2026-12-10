@@ -100,7 +100,8 @@ def profile_dir(db: Path) -> Path:
 
 
 def last_login(db: Path) -> datetime | None:
-    """When teams-login last succeeded for the state db at `db`; None if it never has."""
+    """When teams-login last succeeded for the state db at `db`; None if it never has. OSError if the profile
+    cannot be read."""
     try:
         return datetime.fromtimestamp((profile_dir(db) / LOGIN_MARK).stat().st_mtime, UTC)
     except FileNotFoundError:

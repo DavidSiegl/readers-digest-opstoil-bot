@@ -227,11 +227,6 @@ Features a fuller version could have; none is started.
   chromium` installs both, so only an install with `--only-shell` or
   `--no-shell` is misjudged (review 11). Closed by asking the driver for the
   shell's path once Playwright exposes it.
-- **An unreadable Teams profile stops sync with a traceback.**
-  `teams/commands.sync` calls `web.last_login` outside its `try`, and
-  `last_login` handles only a missing login mark, so a profile it may not
-  `stat` raises PermissionError past the Teams failure banner. `check`
-  reports it (review 11). Closed by moving that call into the `try`.
 - **A snooze ended by a state change stays stored.** `prune` drops a
   snooze when its ticket goes, has gone, or its date is older than the
   cut, but a for-good snooze whose ticket entered another state

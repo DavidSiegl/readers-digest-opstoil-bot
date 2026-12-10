@@ -64,6 +64,16 @@ def test_sync_marks_a_failure_for_want_of_a_login_as_wanting_one(web, store, tmp
     assert failing_sync(web, store, tmp_path, monkeypatch, at(1), web.NotLoggedIn("Microsoft wants the password"))
 
 
+def test_sync_records_a_profile_it_cannot_read_as_a_teams_failure(web, store, tmp_path, monkeypatch):
+    def unreadable(db):
+        raise PermissionError(13, "Permission denied", str(db))
+
+    monkeypatch.setattr(web, "last_login", unreadable)
+    assert commands.sync(store, tmp_path / "state.db", TeamsSettings()) != 0
+    st = store.last_runs(Source.TEAMS)
+    assert st.failed and not st.needs_login and "Permission denied" in st.last_error
+
+
 def test_sync_marks_any_other_failure_as_wanting_no_login(web, store, tmp_path, monkeypatch):
     assert not failing_sync(web, store, tmp_path, monkeypatch, at(1), web.TeamsError("Teams did not load"))
     assert not failing_sync(web, store, tmp_path, monkeypatch, at(1), OSError("profile locked"))
