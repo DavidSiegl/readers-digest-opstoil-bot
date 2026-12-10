@@ -71,7 +71,18 @@ def test_sync_records_a_profile_it_cannot_read_as_a_teams_failure(web, store, tm
     monkeypatch.setattr(web, "last_login", unreadable)
     assert commands.sync(store, tmp_path / "state.db", TeamsSettings()) != 0
     st = store.last_runs(Source.TEAMS)
-    assert st.failed and not st.needs_login and "Permission denied" in st.last_error
+    assert st.failed and not st.needs_login and st.last_error.startswith("cannot read the Teams profile: ")
+    assert "Permission denied" in st.last_error
+
+
+def test_a_login_mark_whose_time_no_datetime_holds_counts_as_no_login(web, tmp_path):
+    import os
+
+    mark = web.profile_dir(tmp_path / "state.db") / web.LOGIN_MARK
+    mark.parent.mkdir(parents=True)
+    mark.write_text("x")
+    os.utime(mark, (4e11, 4e11))
+    assert web.last_login(tmp_path / "state.db") is None
 
 
 def test_sync_marks_any_other_failure_as_wanting_no_login(web, store, tmp_path, monkeypatch):
