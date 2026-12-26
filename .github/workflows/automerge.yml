@@ -9,11 +9,16 @@
 #
 # A pull request behind main is brought up to date instead (GitHub's update-branch merges
 # main into it), and CI's check of its new head decides, as for any push. The ci-cd ruleset
-# requires that check on a head up to date with main (init/github-rules.py), so of two pull
-# requests that passed at the same moment GitHub merges only the first and refuses the
-# second, which auto-merge then updates: should both raise to the same version, the
+# requires that check on a head up to date with main (agent-estate's init/github-rules.py
+# sets it), so of two pull requests that passed at the same moment GitHub merges only the
+# first and refuses the second, which auto-merge then updates: should both raise to the same version, the
 # second's new run fails CI's Version check, so it never merges to go unreleased. A pull
 # request that conflicts with main fails the run and waits for a human.
+#
+# Nothing bounds those updates or orders the pull requests: one whose checks take longer than
+# main stands still is updated and checked again each time another merges first. Labelling
+# the others no-automerge until it has merged lets it through; one that passed while it was
+# labelled merges on a new result of its checks, or when this workflow's run for it is rerun.
 #
 # GitHub runs this from main's copy for status events, so a pull request cannot change
 # these rules for itself. It trusts a success only from Jenkins's GitHub App
@@ -55,6 +60,20 @@ jobs:
           behind_main() {
             gh api "repos/$GH_REPO/compare/main...$SHA" --jq .behind_by
           }
+          # Succeeds, saying why, when pull request $1 no longer needs this run: another run
+          # merged it, someone closed it, or a run updated it so its head is no longer $SHA.
+          # Fails when it still does, or cannot be read.
+          settled() {
+            local now
+            now=$(gh pr view "$1" --json state,headRefOid --jq '[.state, .headRefOid] | @tsv') || return 1
+            case $now in
+              MERGED*) echo "#$1: already merged" ;;
+              CLOSED*) echo "#$1: closed" ;;
+              *$'\t'"$SHA") return 1 ;;
+              *) echo "#$1: its head moved on from $SHA; that commit's own checks decide" ;;
+            esac
+          }
+
           # Every open pull request whose head is the commit that passed.
           if ! prs=$(gh api "repos/$GH_REPO/commits/$SHA/pulls" --jq '.[] | select(.state == "open") | .number'); then
             echo "::error::could not list the pull requests at $SHA"
@@ -71,7 +90,7 @@ jobs:
             fi
             IFS=$'\t' read -r head branch base draft fork held <<<"$fields"
             if [ "$head" != "$SHA" ]; then
-              echo "#$pr: its head moved on from $SHA; that commit's own check decides"
+              echo "#$pr: its head moved on from $SHA; that commit's own checks decide"
               continue
             elif [ "$base" != main ] || [ "$draft" = true ] || [ "$fork" = true ] || [ "$held" = true ]; then
               echo "#$pr: held (base $base, draft $draft, fork $fork, no-automerge $held)"
@@ -89,6 +108,7 @@ jobs:
                   echo "::warning::#$pr: merged, but its branch $branch was not deleted"
                 continue
               fi
+              settled "$pr" && continue
               # The ruleset refuses a merge once main has moved on, as when another pull
               # request merged since the comparison above: then it needs the update below.
               if ! behind=$(behind_main) || [ "$behind" = 0 ]; then
@@ -99,9 +119,9 @@ jobs:
             fi
             if gh api --method PUT "repos/$GH_REPO/pulls/$pr/update-branch" \
                  -f expected_head_sha="$SHA" >/dev/null; then
-              echo "#$pr: $behind commits behind main; updated, and the check of its new head decides"
-            else
-              echo "::error::#$pr: $behind commits behind main, and updating it failed (a conflict waits for a human)"
+              echo "#$pr: $behind commits behind main; updated, and the checks of its new head decide"
+            elif ! settled "$pr"; then
+              echo "::error::#$pr: $behind commits behind main, and updating it failed, as the error above says; resolve a conflict with main by hand, else rerun this run"
               failed=1
             fi
           done

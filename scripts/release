@@ -10,8 +10,10 @@
 #       change to docs alone builds nothing. Exit 2 on an error (BASE unknown). CI's
 #       Package stage or step runs it on every pull request.
 #   scripts/release raised TARGET
-#       Fetch origin's TARGET branch, then exit 0 when HEAD's release version is greater
-#       than TARGET's, or when the change since their merge base touches only exempt
+#       Exit 0 when HEAD's release version is greater than TARGET's on origin as last
+#       fetched (refs/remotes/origin/TARGET, which the caller fetches: CI's checkout or
+#       Change stage has, before any of the change's code runs, so this needs no
+#       credential), or when the change since their merge base touches only exempt
 #       paths, saying so on standard output; exit 1, saying why on standard error, when
 #       the version is not greater; exit 2 on any error (a git command, a version that
 #       cannot be read). CI's Version stage or step runs it on a pull request into main,
@@ -29,12 +31,14 @@
 #   scripts/release publish
 #       Create GitHub release v<version> at HEAD with gh (GH_TOKEN must allow it), unless
 #       it exists. When the repo has scripts/package, attach every file directly in
-#       dist/release/: the caller runs scripts/package first, in this tree and with no
-#       token in its environment or any ancestor's (readable through /proc), since
-#       packaging runs build tools and their dependencies. That keeps the token out of
-#       packaging's environment only, not out of its reach: run as the same user in the
-#       same tree, it can leave a process that reads publish's, or rewrite this script
-#       (accepted: agent-estate's docs/adr/0002-release-token-on-the-untrusted-agent.md).
+#       dist/release/: the caller runs scripts/package first, with no token in its
+#       environment or any ancestor's (readable through /proc), since packaging runs
+#       build tools and their dependencies. GitHub Actions packages on another runner and
+#       hands dist/release/ over, so packaging never shares a machine with this token.
+#       Jenkins packages in this tree, which keeps the token out of packaging's
+#       environment only, not out of its reach: run as the same user in the same tree, it
+#       can leave a process that reads publish's, or rewrite this script (accepted:
+#       agent-estate's docs/adr/0002-release-token-on-the-untrusted-agent.md).
 #       Fails, creating nothing, where due fails; and, with scripts/package, when
 #       dist/release/ holds no file, a directory, or a name with a `#` (which gh reads as
 #       a label). The release notes name each commit since the latest release by its
@@ -236,13 +240,13 @@ package_if_changed() {
 
 raised() {
     target=$1
-    git fetch --quiet origin "+refs/heads/$target:refs/remotes/origin/$target" ||
-        fail "cannot fetch $target from origin"
     # The full ref, since a tag or branch named origin/<target> would win over the short
     # name (gitrevisions(7)) and decide which version this one must exceed. Under Jenkins, the
-    # Jenkinsfile's Change stage fetches and reads a pull request's target alike: change both
-    # together.
+    # Jenkinsfile's Change stage fetches it and reads a pull request's target alike: change
+    # both together.
     remote=refs/remotes/origin/$target
+    git rev-parse --quiet --verify "$remote^{commit}" >/dev/null ||
+        fail "no $remote: fetch $target from origin first"
     exempt=$(exempt_at "$remote")
     base=$(git merge-base HEAD "$remote") || fail "no merge base with $target"
     status=0

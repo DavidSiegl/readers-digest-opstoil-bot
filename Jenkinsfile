@@ -4,9 +4,55 @@
 // status continuous-integration/jenkins/pr-head, which auto-merge trusts only from that
 // App, as does the ci-cd ruleset on main once agent-estate's init/github-rules.py has set
 // it.
-// docs/agents/README.md says how a pull request then merges; the agent-estate README,
+// docs/agents/README.md says how a pull request then merges; agent-estate's docs/ci.md,
 // "Jenkins", says what the job and the agent need. Stages Version, Package and Release then
 // release each merge into main that raises the version: scripts/release says what and when.
+
+// Each stage's timeout in minutes, by stage name, and why it is that size. Every stage has
+// one of its own, so that time one stage spends waiting cannot run out another's.
+// Jenkins evaluates every stage's options when the build starts, whatever the stage's `when`
+// says, so each stage rendered needs its entry here even on a build that skips it. These are
+// the template's defaults: a repo whose stages take longer raises them here.
+Map stageMinutes() {
+    // The repo's own scripts/package, which Package and Release both run.
+    int packageMinutes = 30
+    return [
+        // A git fetch at most, which takes seconds; the bound catches a hung connection.
+        'Change': 10,
+        // Downloads the locked dependencies into a new virtual environment.
+        'Install': 15,
+        // The repo's tests and checks: the whole build's bound before stages had their own.
+        'Gate': 60,
+        // A comparison of two versions, which takes seconds.
+        'Version': 10,
+        'Package': packageMinutes,
+        // scripts/package, held to Package's minutes, then 15 for a GitHub release and the
+        // upload of its assets, which an abort could leave half published.
+        'Release': packageMinutes + 15,
+    ]
+}
+
+// The timeout in minutes stageMinutes() gives `stage`; fails the build, naming the stage,
+// when it gives none, so a stage added without an entry cannot run unbounded.
+int minutesOf(String stage) {
+    def minutes = stageMinutes()[stage]
+    if (minutes == null) {
+        error("stageMinutes() has no timeout for stage '${stage}'")
+    }
+    return minutes
+}
+
+// The whole build's timeout in minutes: every stage's (stageMinutes()) and 15 more, so that
+// it never ends a stage within that stage's own bound. It is the only bound on the checkout
+// and the post steps, which get whatever the stages leave of it.
+int buildMinutes() {
+    int total = 15
+    for (int minutes in stageMinutes().values()) {
+        total += minutes
+    }
+    return total
+}
+
 pipeline {
     // Builds run code agents wrote: only on agents that hold nothing an agent should not
     // have. Jenkins enforces that per node (Job Restrictions plugin), not this label.
@@ -14,7 +60,7 @@ pipeline {
 
     options {
         buildDiscarder(logRotator(numToKeepStr: '30'))
-        timeout(time: 60, unit: 'MINUTES')
+        timeout(time: buildMinutes(), unit: 'MINUTES')
         // One build per branch at a time, so a build's previous one has always finished.
         // Two builds of main then cannot both find a version unreleased and race to release
         // it (stage Release).
@@ -29,6 +75,7 @@ pipeline {
         // The change this build judges, from GATE_BASE to HEAD; scripts/gate decides how much
         // of it to run.
         stage('Change') {
+            options { timeout(time: minutesOf('Change'), unit: 'MINUTES') }
             steps {
                 script {
                     def base
@@ -36,7 +83,8 @@ pipeline {
                         // A pull request: everything since it left its target branch, read
                         // by its full ref, since a tag or branch named origin/<target> would
                         // win over the short name (gitrevisions(7)). scripts/release raised
-                        // fetches and reads the target alike: change both together.
+                        // reads the target this fetch leaves, by the same ref, and does not
+                        // fetch it itself: change both together.
                         base = sh(returnStdout: true, script: '''
                             git fetch --quiet origin "+refs/heads/$CHANGE_TARGET:refs/remotes/origin/$CHANGE_TARGET"
                             git merge-base HEAD "refs/remotes/origin/$CHANGE_TARGET"
@@ -80,12 +128,14 @@ pipeline {
         }
 
         stage('Install') {
+            options { timeout(time: minutesOf('Install'), unit: 'MINUTES') }
             steps {
                 sh 'uv sync --frozen'
             }
         }
 
         stage('Gate') {
+            options { timeout(time: minutesOf('Gate'), unit: 'MINUTES') }
             steps {
                 script {
                     def status = sh(returnStatus: true, script: 'scripts/gate "$GATE_BASE"')
@@ -103,6 +153,7 @@ pipeline {
         // fails it has reported its tests and gate first.
         stage('Version') {
             when { changeRequest target: 'main' }
+            options { timeout(time: minutesOf('Version'), unit: 'MINUTES') }
             steps {
                 sh 'scripts/release raised "$CHANGE_TARGET"'
             }
@@ -113,6 +164,7 @@ pipeline {
         // to docs alone builds nothing. On main, Release runs it itself when it releases.
         stage('Package') {
             when { changeRequest() }
+            options { timeout(time: minutesOf('Package'), unit: 'MINUTES') }
             steps {
                 sh 'scripts/release package-if-changed "$GATE_BASE"'
             }
@@ -124,10 +176,11 @@ pipeline {
         // withCredentials, so no process above it holds the token; it can still reach
         // publish's (scripts/release's header). gh creates the tag on GitHub, so Jenkins needs
         // no git push credentials. The credential is bound on the agent that builds agents'
-        // pull requests: it must be a token the agents already hold (the agent-estate README,
+        // pull requests: it must be a token the agents already hold (agent-estate's docs/ci.md,
         // "Releases").
         stage('Release') {
             when { branch 'main' }
+            options { timeout(time: minutesOf('Release'), unit: 'MINUTES') }
             steps {
                 script {
                     def due
@@ -139,8 +192,12 @@ pipeline {
                     } else if (due != 0) {
                         error("scripts/release due failed (exit status ${due})")
                     }
+                    // Packaging is held to Package's own bound, so a slow run fails here,
+                    // before anything is published, and publish keeps the rest of the stage's.
                     if (fileExists('scripts/package')) {
-                        sh 'scripts/package'
+                        timeout(time: minutesOf('Package'), unit: 'MINUTES') {
+                            sh 'scripts/package'
+                        }
                     }
                     withCredentials([string(credentialsId: 'GitHub-Agents', variable: 'GH_TOKEN')]) {
                         sh 'scripts/release publish'
@@ -152,7 +209,9 @@ pipeline {
 
     post {
         always {
-            archiveArtifacts artifacts: 'quality.md', allowEmptyArchive: true
+            // The gate's report, and quality.json, the same report for programs, where the gate
+            // writes one. Neither is no error: the gate may have stopped before writing any.
+            archiveArtifacts artifacts: 'quality.md, quality.json', allowEmptyArchive: true
             // The JUnit reports of the tests scripts/gate ran, which it leaves at the repo root,
             // shown as the build's test results and never judged: neither the build's result nor
             // a GitHub check (skipPublishingChecks) comes from them, so a failing test leaves the
