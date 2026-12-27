@@ -184,7 +184,7 @@ Features a fuller version could have; none is started.
   reading the HTML part for such rules, a change to how a mail's text is
   chosen, or by a real Cloud mail showing the text has changed since 2024.
 - **Release notes can outgrow what a release accepts.** `scripts/release`
-  (rendered from agent-estate v0.3.1) caps the notes at 150 subjects, not
+  (rendered from agent-estate v0.5.0) caps the notes at 150 subjects, not
   bytes, and passes them as one `--notes` argument: long or non-ASCII
   subjects can pass Linux's 128 KiB argument limit or GitHub's 125,000
   characters, and `publish` then fails on every push to main with no
@@ -192,14 +192,18 @@ Features a fuller version could have; none is started.
   and four nits (review 04 F3-F6: the header's fallbacks and lost compare
   link, two unchecked writes). Template code: closed by agent-estate's
   `.scratch/template-ci/issues/03` and a `copier update`.
-- **Lifting a hold does not merge a pull request.** `automerge.yml`
-  (rendered from agent-estate v0.3.1) runs only on a `status`, and Jenkins
-  posts one only when it builds a head; a draft marked ready, or one whose
-  `no-automerge` label is removed, waits for its next push (review 27 F4).
-  Also from the template: a branch pushed without a pull request is judged
-  since the last release, main's merged commits with it (F6), and
-  `scripts/gate`'s header overruns its wrap (F7). Closed in agent-estate's
-  Jenkins template and a `copier update`.
+- **Lifting a hold does not merge a pull request.** `automerge.yml` (rendered
+  from agent-estate v0.5.0) runs only on a `status`, and Jenkins posts one only
+  when it builds a head; a draft marked ready, or one whose `no-automerge`
+  label is removed, does not merge by itself when the pass came before (review
+  27 F4). `docs/agents/README.md` ("Quality gate") sends every pull request
+  that way, open as a draft and ready once its findings are settled, and does
+  not say so (review 30 F1): one with nothing left to push stays open until the
+  held run of the Auto-merge workflow is rerun, or its next push. Also from the
+  template: a branch pushed without a pull request is judged since the last
+  release, main's merged commits with it (F6), and `scripts/gate`'s header
+  overruns its wrap (F7). Closed in agent-estate's Jenkins template and a
+  `copier update`.
 - **A chain of replies without References splits.** `Mail.thread_id` is
   the first of References, else In-Reply-To: a reply that sets
   In-Reply-To alone takes its parent's id, not its thread's root, so

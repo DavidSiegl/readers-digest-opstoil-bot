@@ -2,7 +2,7 @@
 
 Generated from the agent-estate template; `copier update` rewrites this file, so change the template, or an answer
 with `uvx copier update --trust --defaults -d <key>=<value>` (the `agent-estate:init-repo` skill), not the text
-here. CLAUDE.md imports it, and AGENTS.md points other tools at it.
+here. CLAUDE.md imports it, and AGENTS.md sends other tools to CLAUDE.md.
 
 ## Issue tracker
 
@@ -26,7 +26,8 @@ land, deleting what was fixed or decided against.
 
 ## Review gate
 
-On: Claude's pushes of a commit with no `Verdict: pass` record under `.scratch/reviews/` are refused, except a tag on a
+On: Claude's pushes of a commit with no `Verdict: pass` record under `.scratch/reviews/` (and `Audit: pass`, where the
+record asks for a security audit or its `Stakes:` is not `normal` or `low`) are refused, except a tag on a
 commit already on the remote's default branch (a release tag on a merge). Run the branch through the `cross-review`
 skill before pushing. A fresh clone has the gate off until `.scratch/reviews/` is created
 at its root.
@@ -34,15 +35,25 @@ at its root.
 ## Quality gate
 
 `scripts/gate [BASE]` runs the tests with coverage and the pinned octoflow-gate release over the change since BASE
-(default the branch `main`), writing `quality.md` (and `quality.json`, the same report for programs). Run it before
-handing a branch to review; fix each issue it lists on changed lines, and fix or justify each finding to weigh. A
-change to docs alone (`docs/` and top-level Markdown) runs the gate's linters and no tests.
+(default the branch `main`), writing `quality.md` (and `quality.json`, the same report for programs). Fix each issue
+it lists on changed lines, and fix or justify each finding to weigh. A change to docs alone (`docs/` and top-level
+Markdown) runs the gate's linters and no tests.
+
+Don't run it locally, before pushing or at any other time: CI runs it on every pull request (see "CI and merging"),
+and CI's verdict is the one that counts. Push the branch once it is whole, then read the report on the pull request
+and push the fixes.
+The report is the `quality.md` archived with the build its status links to, beside the `quality.json` the gate
+writes for programs, if any; when the gate could not judge and wrote none, the build's log says why.
+A passing gate can still list findings to weigh, and auto-merge merges on a pass: open the pull request as a draft,
+and mark it ready once each is fixed or justified.
+Two things may still run locally: a test you are writing or fixing, on its own, and `scripts/gate` itself while you
+are writing or changing that script.
 
 ## CI and merging
 
 Jenkins builds every pull request and `main` with the `Jenkinsfile`, running `scripts/gate` over a pull request since
-its merge base and over `main` since its last successful build, and reports `continuous-integration/jenkins/pr-head`
-on each pull request through its GitHub App.
+its merge base and over `main` since its last successful build, and reports
+`continuous-integration/jenkins/pr-head` on each pull request through its GitHub App.
 A build of `main` with no earlier success to start from judges everything since the release before its commit, or the
 whole tree before the first release.
 
@@ -51,7 +62,13 @@ commit and deletes its branch: opening a pull request is handing it over. To kee
 or label it `no-automerge`. It merges whatever files the pull request changes, CI's, the gate's and its own
 configuration included; the header of `automerge.yml` is the rule, and names the `AUTOMERGE_TOKEN` secret it merges
 with. Never merge a pull request yourself. A pull request that falls behind `main` is brought up to date by
-auto-merge, which merges `main` into its branch, so pull before pushing more to one.
+auto-merge, which merges `main` into its branch, so pull before pushing more to one. Nothing bounds that: a pull
+request that others keep overtaking during its build is updated and built again each time. Tell the user when one is
+held up so; the header of `automerge.yml` says how to let it through.
+
+Every push to a pull request's branch builds it again, and so does a push of a branch with no
+pull request. So related changes go in one pull request, pushed once it is whole (the `trunk-based` skill,
+"The branch lifecycle").
 
 ## Releases
 
